@@ -40,16 +40,16 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
-**macOS GUI note**: GUI apps like Claude Desktop often omit `/usr/local/bin` from `PATH`. If `npx` fails to locate `node`, use the full path to `npx` and pass `env.PATH`:
+**macOS GUI note**: GUI apps like Claude Desktop often omit Homebrew/Node paths from `PATH`. Check your path with `which npx` (typically `/opt/homebrew/bin/npx` on Apple Silicon or `/usr/local/bin/npx` on Intel Macs) and pass `env.PATH`:
 
 ```json
 {
   "mcpServers": {
     "sheetpress": {
-      "command": "/usr/local/bin/npx",
+      "command": "/opt/homebrew/bin/npx",
       "args": ["-y", "@sheetpress/mcp"],
       "env": {
-        "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
       }
     }
   }
@@ -212,6 +212,7 @@ npm run verify
 
 ## Links & Attribution
 
+- Agentic Resource Discovery catalog: https://usesheetpress.com/.well-known/ai-catalog.json
 - GitHub repository: https://github.com/yeseoksong/sheetpress-mcp
 - Docs & self-serve checkout: https://usesheetpress.com/mcp.html
 - npm (`@sheetpress/mcp`): https://www.npmjs.com/package/@sheetpress/mcp

@@ -151,7 +151,7 @@ function checkMcpManifest(relPath, { mode }) {
     }
   }
 
-  const requirePackages = mode === 'staged_with_npm' || (mode === 'root' && obj.version !== '1.0.0');
+  const requirePackages = mode === 'staged_with_npm' || Array.isArray(obj.packages);
   if (requirePackages) {
     if (!Array.isArray(obj.packages) || obj.packages.length === 0) {
       fail(`${relPath}: packages[] must be a non-empty array for version ${obj.version}`);
@@ -162,6 +162,8 @@ function checkMcpManifest(relPath, { mode }) {
         }
         if (typeof p.version !== 'string' || !EXACT_SEMVER_RE.test(p.version)) {
           fail(`${relPath}.packages[${idx}].version must be exact semver: ${p.version}`);
+        } else if (p.version !== obj.version) {
+          fail(`${relPath}.packages[${idx}].version (${p.version}) must match manifest version (${obj.version})`);
         }
       }
     }
@@ -171,8 +173,6 @@ function checkMcpManifest(relPath, { mode }) {
         fail(`Dockerfile: expected @sheetpress/mcp@${obj.version} to match root server.json version`);
       }
     }
-  } else if (obj.packages !== undefined) {
-    fail(`${relPath}: root server.json at 1.0.0 must omit packages[] until @sheetpress/mcp>=1.0.1 includes mcpName on npm`);
   }
 }
 

@@ -3,8 +3,8 @@
   "name": "com.usesheetpress/sheetpress-mcp",
   "title": "SheetPress Office Kernel",
   "description": "Deterministic office kernel: BigInt math, XLSX, 9 EN/KO packs, 4 themes, and $0-LLM-cost PDFs.",
-  "version": "1.0.0",
-  "websiteUrl": "https://usesheetpress.com/mcp.html",
+  "version": "1.0.1",
+  "websiteUrl": "https://usesheetpress.com/mcp",
   "repository": {
     "url": "https://github.com/yeseoksong/sheetpress-mcp",
     "source": "github"
