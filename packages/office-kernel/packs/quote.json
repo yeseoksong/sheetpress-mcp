@@ -1,0 +1,27 @@
+{
+  "id": "quote",
+  "version": "1.0.0",
+  "category": "finance",
+  "locales": ["en", "ko"],
+  "title": { "en": "Quotation", "ko": "견적서" },
+  "eyebrow": "COMMERCIAL ESTIMATE",
+  "accent_hex": "#1E192D",
+  "layout_archetype": "ledger",
+  "detection_priority": 4,
+  "detection_keywords": "quote|estimate|proposal|견적|제안",
+  "header_aliases": {
+    "doc_number": ["quote no", "estimate no", "no", "견적번호", "번호"],
+    "recipient_name": ["client name", "client", "customer", "고객명", "수신자"],
+    "recipient_email": ["email", "이메일"],
+    "document_title": ["scope title", "item", "proposal", "품목", "항목", "제목"],
+    "amount": ["estimated total", "amount", "total", "예상금액", "금액"],
+    "date": ["valid date", "date", "발행일", "유효기한", "일자"],
+    "notes": ["remarks", "notes", "비고", "메모"]
+  },
+  "required_fields": ["recipient_name", "amount"],
+  "default_calc_rules": { "currency": "USD", "rounding_mode": "half_away_from_zero", "tax": { "rate_pct": "0", "mode": "exclusive", "scope": "per_line" } },
+  "sample_rows": [
+    { "Quote No": "QT-2026-014", "Client Name": "Harbor Labs", "Email": "ops@example.com", "Scope Title": "Phase 1 Audit", "Estimated Total": "3400.00", "Valid Date": "2027-01-15", "Remarks": "Valid 30 days" }
+  ],
+  "invariants": ["non_negative_amount", "valid_email_if_present"]
+}

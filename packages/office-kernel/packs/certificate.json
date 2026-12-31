@@ -1,0 +1,27 @@
+{
+  "id": "certificate",
+  "version": "1.0.0",
+  "category": "education",
+  "locales": ["en", "ko"],
+  "title": { "en": "Certificate of Completion", "ko": "수료증" },
+  "eyebrow": "OFFICIAL CREDENTIAL",
+  "accent_hex": "#6D56A4",
+  "layout_archetype": "placard",
+  "detection_priority": 1,
+  "detection_keywords": "certificate|completion|award|수료|증서|상장",
+  "header_aliases": {
+    "doc_number": ["certificate no", "no", "수료번호", "번호"],
+    "recipient_name": ["student name", "recipient name", "name", "수강생", "학생명", "성명"],
+    "recipient_email": ["email", "이메일"],
+    "course": ["course", "program", "과정명", "과정"],
+    "document_title": ["award title", "course", "title", "과정명", "상장명"],
+    "date": ["issued date", "date", "발행일", "일자"],
+    "organization": ["school", "org", "organization", "기관", "학교"]
+  },
+  "required_fields": ["recipient_name"],
+  "default_calc_rules": null,
+  "sample_rows": [
+    { "Certificate No": "CERT-2026-101", "Student Name": "Jordan Lee", "Email": "student@example.com", "Course": "Applied Analytics", "Issued Date": "2026-12-31", "School": "Meridian Institute" }
+  ],
+  "invariants": ["valid_email_if_present"]
+}

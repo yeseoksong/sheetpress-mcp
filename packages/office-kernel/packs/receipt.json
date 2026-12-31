@@ -1,0 +1,27 @@
+{
+  "id": "receipt",
+  "version": "1.0.0",
+  "category": "finance",
+  "locales": ["en", "ko"],
+  "title": { "en": "Official Receipt", "ko": "영수증" },
+  "eyebrow": "PAYMENT RECORD",
+  "accent_hex": "#14201B",
+  "layout_archetype": "ledger",
+  "detection_priority": 5,
+  "detection_keywords": "receipt|paid|payment|영수|결제완료",
+  "header_aliases": {
+    "doc_number": ["receipt no", "no", "영수번호", "번호"],
+    "recipient_name": ["donor name", "member name", "student name", "name", "학생명", "성명", "고객명"],
+    "recipient_email": ["email", "이메일"],
+    "document_title": ["course", "item", "description", "과정명", "품목"],
+    "amount": ["amount paid", "paid", "amount", "결제액", "금액"],
+    "date": ["date", "payment date", "결제일", "일자"],
+    "organization": ["organization", "company", "발행처", "기관"]
+  },
+  "required_fields": ["recipient_name", "amount"],
+  "default_calc_rules": { "currency": "USD", "rounding_mode": "half_away_from_zero", "tax": { "rate_pct": "0", "mode": "inclusive", "scope": "per_line" } },
+  "sample_rows": [
+    { "Receipt No": "RCP-2026-088", "Member Name": "Alex Park", "Email": "member@example.com", "Amount Paid": "49.00", "Date": "2026-12-30", "Organization": "Oakwood Club" }
+  ],
+  "invariants": ["non_negative_amount", "valid_email_if_present"]
+}

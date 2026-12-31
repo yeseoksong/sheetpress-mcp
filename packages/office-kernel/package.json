@@ -1,0 +1,40 @@
+{
+  "name": "@sheetpress/office-kernel",
+  "version": "1.0.2",
+  "license": "MIT",
+  "homepage": "https://usesheetpress.com/mcp.html",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "packs",
+    "README.md"
+  ],
+  "description": "99% token-saving deterministic office kernel for AI agents (Claude, Grok, Qwen, Kimi, Gemini, GPT): zero-context dataset_ref handles, 1-call raw_data pipeline, exact BigInt VAT/accounting audit, 9 EN/KO packs, 4 editorial themes, and pure-JS XLSX/HTML/PDF.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "engines": {
+    "node": ">=20.10.0"
+  },
+  "keywords": [
+    "mcp",
+    "spreadsheet",
+    "xlsx",
+    "pdf",
+    "invoice",
+    "office",
+    "sheetpress",
+    "deterministic",
+    "bigint",
+    "token-saving",
+    "context-compression",
+    "ai-agent",
+    "openapi"
+  ],
+  "dependencies": {
+    "fflate": "^0.8.2"
+  }
+}

@@ -1,18 +1,12 @@
 {
   "name": "sheetpress-mcp-listing",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "private": true,
-  "license": "MIT",
-  "description": "Public MCP directory listing, manifests, and deterministic sample outputs for @sheetpress/mcp and https://mcp.usesheetpress.com/mcp.",
-  "homepage": "https://usesheetpress.com/mcp.html",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/yeseoksong/sheetpress-mcp.git"
-  },
   "type": "module",
-  "engines": {
-    "node": ">=20.10.0"
-  },
+  "description": "Public MIT source repository, MCP directory manifests, Agent Skill, and sample outputs for SheetPress Office Kernel (@sheetpress/mcp & @sheetpress/office-kernel).",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "verify": "node scripts/verify-listing.mjs"
   }

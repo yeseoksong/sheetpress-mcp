@@ -1,0 +1,26 @@
+{
+  "id": "event_ticket",
+  "version": "1.0.0",
+  "category": "events",
+  "locales": ["en", "ko"],
+  "title": { "en": "Event Ticket", "ko": "입장권" },
+  "eyebrow": "ADMISSION PASS",
+  "accent_hex": "#1E192D",
+  "layout_archetype": "folio",
+  "detection_priority": 3,
+  "detection_keywords": "ticket|pass|seat|venue|티켓|참가증|입장권|좌석",
+  "header_aliases": {
+    "doc_number": ["ticket no", "pass code", "no", "티켓번호", "번호"],
+    "recipient_name": ["attendee name", "attendee", "name", "참가자", "성명"],
+    "recipient_email": ["email", "이메일"],
+    "document_title": ["event title", "event", "행사명", "제목"],
+    "date": ["date", "일자", "날짜"],
+    "notes": ["seat", "venue", "notes", "좌석", "안내"]
+  },
+  "required_fields": ["recipient_name"],
+  "default_calc_rules": null,
+  "sample_rows": [
+    { "Ticket No": "TK-402", "Attendee Name": "Morgan Choi", "Email": "guest@example.com", "Event Title": "Annual Forum", "Seat": "B-12", "Venue": "Hall C", "Date": "2027-02-10" }
+  ],
+  "invariants": ["valid_email_if_present"]
+}

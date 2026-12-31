@@ -1,0 +1,28 @@
+{
+  "id": "invoice",
+  "version": "1.0.0",
+  "category": "finance",
+  "locales": ["en", "ko"],
+  "title": { "en": "Invoice", "ko": "청구서" },
+  "eyebrow": "INVOICE LEDGER",
+  "accent_hex": "#14201B",
+  "layout_archetype": "ledger",
+  "detection_priority": 6,
+  "detection_keywords": "invoice|bill|due|청구|인보이스|금액",
+  "detect_if_amount_mapped": true,
+  "header_aliases": {
+    "doc_number": ["invoice no", "invoice", "no", "number", "문서번호", "청구번호", "번호"],
+    "recipient_name": ["client name", "client", "customer", "name", "고객명", "수신자", "이름", "성명"],
+    "recipient_email": ["client email", "email", "이메일 주소", "이메일"],
+    "document_title": ["service", "item", "description", "title", "품목", "항목", "제목"],
+    "amount": ["total amount", "amount", "total", "subtotal", "금액", "합계", "총액"],
+    "date": ["due date", "issued", "date", "발행일", "일자", "날짜"],
+    "notes": ["notes", "memo", "remarks", "비고", "메모"]
+  },
+  "required_fields": ["recipient_name", "amount"],
+  "default_calc_rules": { "currency": "USD", "rounding_mode": "half_away_from_zero", "tax": { "rate_pct": "0", "mode": "exclusive", "scope": "per_line" } },
+  "sample_rows": [
+    { "Invoice No": "INV-2026-001", "Client Name": "Northwind Studio", "Client Email": "billing@example.com", "Service": "Editorial Retainer", "Total Amount": "1200.00", "Due Date": "2026-12-31", "Notes": "Net 15" }
+  ],
+  "invariants": ["non_negative_amount", "valid_email_if_present"]
+}

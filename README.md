@@ -4,9 +4,33 @@
 [![yeseoksong/sheetpress-mcp MCP server](https://glama.ai/mcp/servers/yeseoksong/sheetpress-mcp/badges/score.svg)](https://glama.ai/mcp/servers/yeseoksong/sheetpress-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Deterministic office kernel for AI agents at `$0.00` LLM rendering cost: exact `BigInt` fixed-point accounting audit, streaming-bounded XLSX/CSV/TSV/JSON/Markdown normalization, 9 EN/KO document packs, 4 editorial anti-AI-slop themes (`classic`, `modern`, `futuristic`, `minimal`), local `Style DNA` taste learning, pure-JS XLSX export, unlimited local Chromium PDFs, and remote Streamable HTTP (`https://mcp.usesheetpress.com/mcp`).
+**This repository contains the complete MIT open-source implementation of `@sheetpress/office-kernel` (`packages/office-kernel`) and `@sheetpress/mcp` (`packages/mcp-server`)**, alongside the MCP directory manifests, `skills.sh` Agent Skill (`skills/sheetpress-office-kernel/SKILL.md`), Dockerfile (built directly from local source), and deterministic sample outputs.
 
-This repository holds the public MCP directory manifests, documentation, and deterministic sample outputs for `@sheetpress/mcp` and `@sheetpress/office-kernel`.
+Built to cut **table, PDF, XLSX, and accounting tokens by up to 99%** across **Claude, Grok, Qwen, Kimi, Gemini, and GPT**: zero-context `dataset_ref` handles, compact `~160`-token digests, local `--out-dir`-jailed `input_path` reads, 1-call `raw_data + calc_rules` pipelines, exact `BigInt` fixed-point VAT/accounting audit, 9 EN/KO document packs, 4 editorial anti-AI-slop themes (`classic`, `modern`, `futuristic`, `minimal`), local `Style DNA` taste learning, pure-JS `.xlsx` export, unlimited local Chromium PDFs, remote Streamable HTTP MCP (`https://mcp.usesheetpress.com/mcp`), and OpenAPI 3.1 REST (`https://mcp.usesheetpress.com/openapi.json`).
+
+---
+
+## Why AI Agents Save 99% of Tokens
+
+| Workflow (100 Docs / 500 Rows) | Tokens Used | Est. LLM API Cost | Guarantee |
+| :--- | ---: | ---: | :--- |
+| Raw LLM HTML/CSS/Python generation | `~450,000+` | `~$6.30+` (`~$31.50` / 500) | Context overflow, float VAT drift, layout breakage |
+| SheetPress Free (`npx -y @sheetpress/mcp`) | `~480` handle tokens | `$0.00` render cost | `BigInt` math, `50` rows/call, unlimited local Chrome PDF |
+| SheetPress Personal (`$3.25/mo` annual / `$4.99/mo`) | `~480` handle tokens | `$0.00` render cost | `500` rows/call (1 turn vs 10), no footer, `1,000` Cloud PDFs/mo |
+
+Programmatic self-serve upgrade CLI: `npx -y -p @sheetpress/mcp sheetpress upgrade` (returns Polar checkout URL + `claim_nonce`; retrieve your one-time `sp_live_...` API key via `sheetpress claim-key`).
+
+## Agent Skill (`npx skills` / `skills.sh`)
+
+```bash
+npx -y skills add yeseoksong/sheetpress-mcp
+```
+
+## Multi-Model OpenAPI 3.1 & REST (Grok, Qwen, Kimi, ChatGPT Actions)
+
+- OpenAPI 3.1 Spec: `https://mcp.usesheetpress.com/openapi.json`
+- Export OpenAI-compatible function specs: `npx -y -p @sheetpress/mcp sheetpress tools --format openai`
+- Direct REST tool call: `POST https://mcp.usesheetpress.com/v1/tools/<tool_name>`
 
 ---
 

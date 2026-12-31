@@ -1,0 +1,27 @@
+{
+  "id": "formal_letter",
+  "version": "1.0.0",
+  "category": "operations",
+  "locales": ["en", "ko"],
+  "title": { "en": "Official Notice", "ko": "공식 안내문" },
+  "eyebrow": "CORRESPONDENCE",
+  "accent_hex": "#14201B",
+  "layout_archetype": "placard",
+  "detection_priority": 7,
+  "detection_keywords": "letter|notice|memo|공문|안내문|통지",
+  "header_aliases": {
+    "doc_number": ["ref no", "notice no", "no", "공문번호", "번호"],
+    "recipient_name": ["recipient name", "recipient", "수신자", "성명"],
+    "recipient_email": ["email", "이메일"],
+    "document_title": ["subject", "title", "제목"],
+    "date": ["date", "발행일", "일자"],
+    "organization": ["company", "org", "발신처", "기관"],
+    "notes": ["memo", "notes", "안내", "비고"]
+  },
+  "required_fields": ["recipient_name", "document_title"],
+  "default_calc_rules": null,
+  "sample_rows": [
+    { "Ref No": "NOTICE-2026-09", "Recipient Name": "Operations Team", "Email": "team@example.com", "Subject": "Q1 Schedule Update", "Date": "2026-12-30", "Company": "SheetPress Lab", "Memo": "Effective January 2" }
+  ],
+  "invariants": ["valid_email_if_present"]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "executive_brief",
+  "version": "1.0.0",
+  "category": "executive",
+  "locales": ["en", "ko"],
+  "title": { "en": "Executive Brief", "ko": "경영 브리핑 보고서" },
+  "eyebrow": "EXECUTIVE BRIEFING",
+  "accent_hex": "#1E192D",
+  "layout_archetype": "brief",
+  "detection_priority": null,
+  "detection_keywords": "",
+  "header_aliases": {
+    "document_title": ["title", "subject", "제목", "보고서명"],
+    "date": ["period", "date", "기간", "일자"],
+    "organization": ["organization", "company", "기관", "회사"],
+    "notes": ["summary", "highlights", "요약", "핵심"]
+  },
+  "required_fields": [],
+  "default_calc_rules": { "currency": "USD", "rounding_mode": "half_away_from_zero" },
+  "sample_rows": [
+    { "Metric": "Monthly Revenue", "Value": "14820.00", "Delta": "+18.4%", "Status": "On Track" }
+  ],
+  "invariants": []
+}

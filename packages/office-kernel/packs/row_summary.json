@@ -1,0 +1,26 @@
+{
+  "id": "row_summary",
+  "version": "1.0.0",
+  "category": "operations",
+  "locales": ["en", "ko"],
+  "title": { "en": "Row Summary", "ko": "항목 요약서" },
+  "eyebrow": "RECORD SNAPSHOT",
+  "accent_hex": "#14201B",
+  "layout_archetype": "ledger",
+  "detection_priority": 8,
+  "detection_keywords": ".*",
+  "header_aliases": {
+    "doc_number": ["id", "case no", "code", "코드", "번호"],
+    "recipient_name": ["client name", "name", "성명", "고객명"],
+    "recipient_email": ["email", "이메일"],
+    "document_title": ["title", "item", "항목", "제목"],
+    "date": ["created date", "date", "날짜", "일자"],
+    "notes": ["notes", "status", "메모", "결과"]
+  },
+  "required_fields": [],
+  "default_calc_rules": null,
+  "sample_rows": [
+    { "ID": "CASE-001", "Client Name": "Taylor Han", "Email": "taylor@example.com", "Title": "General Record", "Status": "Open", "Created Date": "2026-12-30", "Notes": "Universal fallback" }
+  ],
+  "invariants": []
+}

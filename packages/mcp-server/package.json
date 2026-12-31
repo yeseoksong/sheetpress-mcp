@@ -1,0 +1,49 @@
+{
+  "name": "@sheetpress/mcp",
+  "version": "1.0.2",
+  "mcpName": "com.usesheetpress/sheetpress-mcp",
+  "license": "MIT",
+  "homepage": "https://usesheetpress.com/mcp.html",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "description": "99% token-saving local MCP server (stdio) and CLI: zero-context dataset_ref handles, out-dir input_path, 1-call raw_data pipeline, BigInt calc_audit, 4 anti-AI-slop themes, local Chrome PDF, OpenAI/Grok/Qwen/Kimi tool export, and self-serve sheetpress upgrade.",
+  "type": "module",
+  "bin": {
+    "sheetpress-mcp": "./bin/sheetpress-mcp.js",
+    "sheetpress": "./bin/sheetpress-mcp.js"
+  },
+  "exports": {
+    "./local-pdf": "./src/local-pdf.js",
+    "./profile-store": "./src/profile-store.js",
+    "./entitlement": "./src/entitlement.js",
+    "./server": "./src/server.js"
+  },
+  "engines": {
+    "node": ">=20.10.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "spreadsheet",
+    "xlsx",
+    "pdf",
+    "invoice",
+    "office",
+    "sheetpress",
+    "ai-agent",
+    "token-saving",
+    "context-compression",
+    "openapi"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "@sheetpress/office-kernel": "^1.0.2",
+    "zod": "^3.25.0"
+  }
+}

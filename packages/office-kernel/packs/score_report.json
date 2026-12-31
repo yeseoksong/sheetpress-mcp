@@ -1,0 +1,27 @@
+{
+  "id": "score_report",
+  "version": "1.0.0",
+  "category": "education",
+  "locales": ["en", "ko"],
+  "title": { "en": "Score Report", "ko": "성적표" },
+  "eyebrow": "PERFORMANCE SUMMARY",
+  "accent_hex": "#6D56A4",
+  "layout_archetype": "folio",
+  "detection_priority": 2,
+  "detection_keywords": "score|grade|report|exam|성적|점수|평가|리포트",
+  "header_aliases": {
+    "doc_number": ["student id", "id", "학번", "번호"],
+    "recipient_name": ["student name", "name", "학생명", "성명"],
+    "recipient_email": ["email", "이메일"],
+    "course": ["class", "course", "반", "과정"],
+    "score": ["score", "grade", "rank", "총점", "점수", "등급"],
+    "date": ["date", "평가일", "일자"],
+    "notes": ["comment", "notes", "코멘트", "비고"]
+  },
+  "required_fields": ["recipient_name", "score"],
+  "default_calc_rules": { "rounding_mode": "half_away_from_zero" },
+  "sample_rows": [
+    { "Student ID": "S-104", "Student Name": "Casey Kim", "Email": "casey@example.com", "Class": "Track A", "Score": "96", "Grade": "A", "Rank": "2", "Date": "2026-12-30", "Comment": "Consistent work" }
+  ],
+  "invariants": ["valid_email_if_present"]
+}
