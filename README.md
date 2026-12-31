@@ -162,6 +162,9 @@ sheetpress init [claude|cursor|codex|antigravity|vscode|windsurf|n8n|all]
 sheetpress ingest <file|-> [--pack invoice]
 sheetpress audit <file|-> [--currency USD --qty qty --price unit_price --tax-rate 10]
 sheetpress render <file|-> [--pack invoice --theme auto --pdf --out-dir ./out]
+sheetpress tools [--format openai|openapi|mcp]
+sheetpress upgrade [--annual|--monthly]
+sheetpress claim-key --checkout-id <id> --nonce <nonce>
 sheetpress export <file|-> [--format xlsx|csv|tsv|sheets_values|email_drafts --out-dir ./out]
 sheetpress style [show|learn <text>|preview|reset]
 ```
@@ -201,8 +204,8 @@ All sample files were generated deterministically from fictional data (`Northsta
 
 ## Directory Manifests
 
-- [`server.json`](server.json) — Official MCP Registry manifest (`2025-12-11` schema, immediate remote `streamable-http` publishing).
-- [`manifests/server.with-npm.json`](manifests/server.with-npm.json) — Combined `packages` (npm) + `remotes` manifest prepared for `@sheetpress/mcp@1.0.1` (`mcpName` artifact binding).
+- [`server.json`](server.json) — Official MCP Registry manifest (`2025-12-11` schema, combined npm `stdio` + remote `streamable-http`, `v1.0.2`).
+- [`manifests/server.with-npm.json`](manifests/server.with-npm.json) — Combined `packages` (npm) + `remotes` manifest prepared for `@sheetpress/mcp@1.0.2` (`mcpName` artifact binding).
 - [`smithery.yaml`](smithery.yaml) — Smithery stdio configuration.
 - [`glama.json`](glama.json) — Glama maintainer ownership manifest.
 - [`Dockerfile`](Dockerfile) — Non-root Node 22 Alpine container image for automated registry inspection.
