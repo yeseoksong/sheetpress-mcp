@@ -1,0 +1,23 @@
+runtime: node
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    required: []
+    properties:
+      sheetpressApiKey:
+        type: string
+        description: "Optional sp_live_ API key or Polar License Key for 500 rows/call and watermark removal."
+      sheetpressOutDir:
+        type: string
+        description: "Optional absolute directory path for disk exports."
+  commandFunction: |-
+    (config) => ({
+      command: 'npx',
+      args: ['-y', '@sheetpress/mcp'],
+      env: {
+        ...(config.sheetpressApiKey ? { SHEETPRESS_API_KEY: config.sheetpressApiKey } : {}),
+        ...(config.sheetpressOutDir ? { SHEETPRESS_OUT_DIR: config.sheetpressOutDir } : {})
+      }
+    })
+exampleConfig: {}

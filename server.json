@@ -1,0 +1,34 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.usesheetpress/sheetpress-mcp",
+  "title": "SheetPress Office Kernel",
+  "description": "Deterministic office kernel: BigInt math, XLSX, 9 EN/KO packs, 4 themes, and $0-LLM-cost PDFs.",
+  "version": "1.0.0",
+  "websiteUrl": "https://usesheetpress.com/mcp.html",
+  "repository": {
+    "url": "https://github.com/yeseoksong/sheetpress-mcp",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://usesheetpress.com/assets/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.usesheetpress.com/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Optional Bearer token (sp_live_ API key or Polar License Key) for remote Cloud PDFs (Personal 1,000/mo, Team 5,000/mo).",
+          "isRequired": false,
+          "isSecret": true,
+          "placeholder": "Bearer sp_live_..."
+        }
+      ]
+    }
+  ]
+}

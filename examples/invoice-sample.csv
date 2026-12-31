@@ -1,0 +1,4 @@
+Invoice No,Client Name,Client Email,Service,Qty,Unit Price,Total Amount,Due Date,Notes
+INV-2026-0101,Northstar Atelier LLC,accounts@northstar.example,Editorial Design System Audit,2,150.50,301.00,2027-01-15,Net 15
+INV-2026-0102,Northstar Atelier LLC,accounts@northstar.example,Quarterly Financial Workbook Setup,1,420.00,420.00,2027-01-15,Includes BigInt audit check
+INV-2026-0103,Northstar Atelier LLC,accounts@northstar.example,PDF Export Template Pack,3,75.25,225.75,2027-01-15,Classic & Modern themes

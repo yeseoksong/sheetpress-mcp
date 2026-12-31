@@ -1,0 +1,75 @@
+{
+  "ok": true,
+  "currency": "USD",
+  "currency_dp": 2,
+  "rounding_mode": "half_away_from_zero",
+  "tax_scope": "per_line",
+  "computed_rows": [
+    {
+      "Invoice No": "INV-2026-0101",
+      "Client Name": "Northstar Atelier LLC",
+      "Client Email": "accounts@northstar.example",
+      "Service": "Editorial Design System Audit",
+      "Qty": "2",
+      "Unit Price": "150.50",
+      "Total Amount": "301.00",
+      "Due Date": "2027-01-15",
+      "Notes": "Net 15",
+      "__calc_gross": "301.00",
+      "__calc_discount": "0.00",
+      "__calc_subtotal": "301.00",
+      "__calc_tax": "30.10",
+      "__calc_total": "331.10"
+    },
+    {
+      "Invoice No": "INV-2026-0102",
+      "Client Name": "Northstar Atelier LLC",
+      "Client Email": "accounts@northstar.example",
+      "Service": "Quarterly Financial Workbook Setup",
+      "Qty": "1",
+      "Unit Price": "420.00",
+      "Total Amount": "420.00",
+      "Due Date": "2027-01-15",
+      "Notes": "Includes BigInt audit check",
+      "__calc_gross": "420.00",
+      "__calc_discount": "0.00",
+      "__calc_subtotal": "420.00",
+      "__calc_tax": "42.00",
+      "__calc_total": "462.00"
+    },
+    {
+      "Invoice No": "INV-2026-0103",
+      "Client Name": "Northstar Atelier LLC",
+      "Client Email": "accounts@northstar.example",
+      "Service": "PDF Export Template Pack",
+      "Qty": "3",
+      "Unit Price": "75.25",
+      "Total Amount": "225.75",
+      "Due Date": "2027-01-15",
+      "Notes": "Classic & Modern themes",
+      "__calc_gross": "225.75",
+      "__calc_discount": "0.00",
+      "__calc_subtotal": "225.75",
+      "__calc_tax": "22.58",
+      "__calc_total": "248.33"
+    }
+  ],
+  "totals": {
+    "gross": "946.75",
+    "discount": "0.00",
+    "subtotal": "946.75",
+    "tax": "94.68",
+    "grand_total": "1041.43"
+  },
+  "aggregations": {},
+  "rankings": [],
+  "discrepancies": [],
+  "anomalies": [],
+  "duplicates": [],
+  "summary": {
+    "row_count": 3,
+    "discrepancy_count": 0,
+    "anomaly_count": 0,
+    "duplicate_count": 0
+  }
+}
