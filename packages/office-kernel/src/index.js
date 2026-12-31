@@ -69,40 +69,82 @@ export {
   exportBundle,
 } from './export.js';
 export {
+  SHARDED_DATASET_REF_RE,
+  COMPACT_INLINE_MAX_BYTES,
   createDatasetStore,
+  redactDatasetRef,
+  isValidMintedDatasetRef,
   estimateRowTokens,
   estimateTokenEconomics,
   buildFreeTierLimitHint,
   summarizeIngestCompact,
   summarizeAuditCompact,
+  summarizeRenderCompact,
   resolvePipelineRows,
   buildOpenAiToolSpecs,
   buildOpenApiSpec,
 } from './pipeline.js';
+export {
+  MCP_PROMPTS,
+  getMcpPrompt,
+  MCP_RESOURCES,
+  readMcpResource,
+} from './mcp-catalog.js';
 
 export const TOOL_DEFINITIONS = Object.freeze([
-  {
+  Object.freeze({
     name: 'sheetpress_list_packs',
+    title: 'List Document Packs',
     description:
       'List all deterministic SheetPress document packs (9 built-in EN/KO templates + universal row_summary) at $0 LLM token cost.',
+    annotations: Object.freeze({
+      title: 'List Document Packs',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    }),
     inputSchema: {
       type: 'object',
       properties: {
-        category: { type: 'string', enum: ['finance', 'education', 'events', 'operations', 'executive'] },
-        locale: { type: 'string', enum: ['en', 'ko'] },
+        category: {
+          type: 'string',
+          enum: ['finance', 'education', 'events', 'operations', 'executive'],
+          description: 'Optional pack category filter (finance, education, events, operations, or executive).',
+        },
+        locale: {
+          type: 'string',
+          enum: ['en', 'ko'],
+          description: 'Optional language filter for pack metadata (en or ko).',
+        },
       },
       additionalProperties: false,
     },
-  },
-  {
+  }),
+  Object.freeze({
     name: 'sheetpress_ingest_normalize',
+    title: 'Ingest and Normalize Tabular Data',
     description:
       'Cut context tokens up to 99%: parse CSV/TSV/JSON/Markdown/XLSX (or local input_path inside --out-dir so raw data never enters LLM context), auto-map EN/KO headers, flag duplicates/formula injection, and set compact=true to return a ~160-token digest + reusable dataset_ref handle.',
+    annotations: Object.freeze({
+      title: 'Ingest and Normalize Tabular Data',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    }),
     inputSchema: {
       type: 'object',
       properties: {
-        format: { type: 'string', enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'] },
-        data: { description: 'Raw CSV/TSV/Markdown/JSON text, row object array, or base64 XLSX string.' },
+        format: {
+          type: 'string',
+          enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'],
+          description: 'Input table format (auto-detected by default, or csv, tsv, json, markdown, xlsx).',
+        },
+        data: {
+          anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'object' } }],
+          description: 'Raw CSV/TSV/Markdown/JSON text, row object array, or base64 XLSX string.',
+        },
         input_path: {
           type: 'string',
           description: 'Local filename inside pinned --out-dir / SHEETPRESS_OUT_DIR so the LLM never loads raw CSV/XLSX into context.',
@@ -111,108 +153,304 @@ export const TOOL_DEFINITIONS = Object.freeze([
           type: 'boolean',
           description: 'Return a ~160-token schema digest + dataset_ref handle instead of echoing all normalized_rows (saves ~99% context tokens).',
         },
-        pack_id: { type: 'string' },
-        sheet_name: { type: 'string' },
-        locale: { type: 'string', enum: ['auto', 'en', 'ko'] },
-        number_locale: { type: 'string', enum: ['auto', 'en', 'ko', 'eu'] },
-        strict: { type: 'boolean' },
+        pack_id: {
+          type: 'string',
+          description: 'Optional target pack ID (e.g. invoice, quote, receipt, certificate, score_report, event_ticket, formal_letter, executive_brief, row_summary) for header mapping.',
+        },
+        sheet_name: {
+          type: 'string',
+          description: 'Optional worksheet tab name to read when parsing multi-sheet XLSX inputs (defaults to first sheet).',
+        },
+        locale: {
+          type: 'string',
+          enum: ['auto', 'en', 'ko'],
+          description: 'Header matching locale preference (auto, en, or ko).',
+        },
+        number_locale: {
+          type: 'string',
+          enum: ['auto', 'en', 'ko', 'eu'],
+          description: 'Numeric decimal/thousands separator convention (auto, en, ko, or eu).',
+        },
+        strict: {
+          type: 'boolean',
+          description: 'Reject ambiguous locale numbers or missing required pack fields instead of recording warnings.',
+        },
       },
       additionalProperties: false,
     },
-  },
-  {
+  }),
+  Object.freeze({
     name: 'sheetpress_calc_audit',
+    title: 'Audit Spreadsheet and VAT Math',
     description:
       'Zero-drift BigInt fixed-point accounting audit (line totals, discounts, exclusive/inclusive VAT, reconciliation, rankings, grades, stddev, IQR outliers, duplicates). Pass dataset_ref to avoid echoing rows, and compact=true to return totals & anomalies only (~99% token savings).',
+    annotations: Object.freeze({
+      title: 'Audit Spreadsheet and VAT Math',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    }),
     inputSchema: {
       type: 'object',
       properties: {
-        rows: { type: 'array', items: { type: 'object' } },
-        dataset_ref: { type: 'string', description: 'Reusable handle returned by sheetpress_ingest_normalize.' },
-        compact: { type: 'boolean', description: 'Return totals, stats, and anomalies only without echoing clean rows.' },
-        pack_id: { type: 'string' },
-        mapping: { type: 'object' },
-        rules: { type: 'object' },
+        rows: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Normalized row objects to audit when dataset_ref is not supplied.',
+        },
+        dataset_ref: {
+          type: 'string',
+          description: 'Reusable handle returned by sheetpress_ingest_normalize.',
+        },
+        compact: {
+          type: 'boolean',
+          description: 'Return totals, stats, and anomalies only without echoing clean rows.',
+        },
+        pack_id: {
+          type: 'string',
+          description: 'Optional pack ID providing default field mappings for currency, quantity, unit price, and totals.',
+        },
+        mapping: {
+          type: 'object',
+          description: 'Optional column mapping overrides linking canonical fields (e.g. qty, unit_price, tax_rate, total, score) to source headers.',
+        },
+        rules: {
+          type: 'object',
+          description: 'Optional BigInt audit rules object (currency, line_math, tax rate_pct and exclusive/inclusive mode, discount, reconcile, ranking, outlier IQR checks).',
+        },
       },
       additionalProperties: false,
     },
-  },
-  {
+  }),
+  Object.freeze({
     name: 'sheetpress_render_document',
+    title: 'Render Editorial HTML or PDF Document',
     description:
       'Save ~4,200 output tokens per doc ($0 LLM render cost): render publication-grade HTML/PDF across 4 anti-AI-slop themes (classic, modern, futuristic, minimal) and 9 packs. Supports 1-call stateless pipeline (raw_data + calc_rules) or zero-context dataset_ref handles.',
+    annotations: Object.freeze({
+      title: 'Render Editorial HTML or PDF Document',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    }),
     inputSchema: {
       type: 'object',
       properties: {
-        pack_id: { type: 'string' },
-        row: { type: 'object' },
-        rows: { type: 'array', items: { type: 'object' } },
-        dataset_ref: { type: 'string', description: 'Reusable handle from sheetpress_ingest_normalize or sheetpress_calc_audit.' },
-        raw_data: { description: '1-call stateless pipeline: raw CSV/TSV/Markdown/JSON/base64-XLSX ingested and rendered without echoing rows.' },
-        raw_format: { type: 'string', enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'] },
-        calc_rules: { type: 'object', description: 'Optional BigInt accounting/VAT rules applied before rendering in 1 call.' },
-        compact: { type: 'boolean', description: 'Omit verbose row echoes and return concise output metadata + token_economics.' },
-        brief: { type: 'object' },
-        mode: { type: 'string', enum: ['per_row', 'combined_pdf'] },
-        theme: { type: 'string', enum: ['auto', 'classic', 'modern', 'futuristic', 'minimal'] },
-        preview_themes: { type: 'boolean' },
-        format: { type: 'string', enum: ['html', 'pdf_base64'] },
-        write_to_disk: { type: 'boolean' },
-        filename: { type: 'string' },
-        style_profile: { type: 'object' },
-        reinforce: { type: 'boolean' },
-        options: { type: 'object' },
+        pack_id: {
+          type: 'string',
+          description: 'Document pack ID to render (invoice, quote, receipt, certificate, score_report, event_ticket, formal_letter, executive_brief, or row_summary).',
+        },
+        row: {
+          type: 'object',
+          description: 'Single record object to render one standalone document when rows, dataset_ref, and raw_data are omitted.',
+        },
+        rows: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Array of record objects to render in batch (per_row or combined_pdf) when dataset_ref and raw_data are omitted.',
+        },
+        dataset_ref: {
+          type: 'string',
+          description: 'Reusable handle from sheetpress_ingest_normalize or sheetpress_calc_audit.',
+        },
+        raw_data: {
+          anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'object' } }],
+          description: '1-call stateless pipeline: raw CSV/TSV/Markdown/JSON/base64-XLSX ingested and rendered without echoing rows.',
+        },
+        raw_format: {
+          type: 'string',
+          enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'],
+          description: 'Format of raw_data in 1-call stateless pipeline mode (auto, csv, tsv, json, markdown, or xlsx).',
+        },
+        calc_rules: {
+          type: 'object',
+          description: 'Optional BigInt accounting/VAT rules applied before rendering in 1 call.',
+        },
+        compact: {
+          type: 'boolean',
+          description: 'Omit verbose row echoes and return concise output metadata + token_economics.',
+        },
+        brief: {
+          type: 'object',
+          description: 'Optional document header/meta fields for executive_brief or cover summaries (title, subtitle, author, date, highlights, sections).',
+        },
+        mode: {
+          type: 'string',
+          enum: ['per_row', 'combined_pdf'],
+          description: 'Batch output layout: per_row emits one document per row; combined_pdf merges all rendered pages into a single multi-page document.',
+        },
+        theme: {
+          type: 'string',
+          enum: ['auto', 'classic', 'modern', 'futuristic', 'minimal'],
+          description: 'Editorial theme selection (auto resolves from Style DNA, or classic, modern, futuristic, minimal).',
+        },
+        preview_themes: {
+          type: 'boolean',
+          description: 'Render a side-by-side HTML comparison matrix of classic, modern, and futuristic themes instead of a single theme.',
+        },
+        format: {
+          type: 'string',
+          enum: ['html', 'pdf_base64'],
+          description: 'Output representation: html returns deterministic HTML; pdf_base64 renders print-ready PDF via local Chromium or paid remote Cloud PDF.',
+        },
+        write_to_disk: {
+          type: 'boolean',
+          description: 'Local stdio only: write rendered HTML/PDF using exclusive file creation inside pinned --out-dir / SHEETPRESS_OUT_DIR.',
+        },
+        filename: {
+          type: 'string',
+          description: 'Optional base output filename (without path separators) when rendering a single document or writing to --out-dir.',
+        },
+        style_profile: {
+          type: 'object',
+          description: 'Optional inline Style DNA profile JSON overriding the saved local ~/.sheetpress/style-profile.json preferences.',
+        },
+        reinforce: {
+          type: 'boolean',
+          description: 'Local stdio only: record the chosen theme usage count in local Style DNA preferences (defaults to true).',
+        },
+        options: {
+          type: 'object',
+          description: 'Optional layout and branding settings (paper_size A4/Letter, orientation, density, primary_hex, footer_text, signature, seal_text, logo_data_uri).',
+        },
       },
       additionalProperties: false,
     },
-  },
-  {
+  }),
+  Object.freeze({
     name: 'sheetpress_export_bundle',
+    title: 'Export XLSX, CSV, Sheets Values, and Email Drafts',
     description:
       'Export to pure-JS OOXML XLSX, BOM CSV/TSV, Google Sheets 2D values, and safe email drafts in 1 call (supports dataset_ref or raw_data + calc_rules to save ~99% context tokens; zero outbound sending).',
+    annotations: Object.freeze({
+      title: 'Export XLSX, CSV, Sheets Values, and Email Drafts',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    }),
     inputSchema: {
       type: 'object',
       required: ['targets'],
       properties: {
-        rows: { type: 'array', items: { type: 'object' } },
-        dataset_ref: { type: 'string' },
-        raw_data: { description: '1-call stateless pipeline: raw CSV/TSV/Markdown/JSON/base64-XLSX ingested and exported directly.' },
-        raw_format: { type: 'string', enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'] },
-        calc_rules: { type: 'object' },
-        compact: { type: 'boolean' },
-        headers: { type: 'array', items: { type: 'string' } },
-        pack_id: { type: 'string' },
+        rows: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Row objects to export when dataset_ref and raw_data are omitted.',
+        },
+        dataset_ref: {
+          type: 'string',
+          description: 'Reusable handle returned by sheetpress_ingest_normalize or sheetpress_calc_audit.',
+        },
+        raw_data: {
+          anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'object' } }],
+          description: '1-call stateless pipeline: raw CSV/TSV/Markdown/JSON/base64-XLSX ingested and exported directly.',
+        },
+        raw_format: {
+          type: 'string',
+          enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'],
+          description: 'Format of raw_data in 1-call stateless export mode (auto, csv, tsv, json, markdown, or xlsx).',
+        },
+        calc_rules: {
+          type: 'object',
+          description: 'Optional BigInt accounting/VAT rules computed on rows prior to exporting targets.',
+        },
+        compact: {
+          type: 'boolean',
+          description: 'Omit verbose inline row echoes when returning export metadata and token_economics.',
+        },
+        headers: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional ordered list of column header names to include in exported XLSX, CSV, TSV, or Sheets arrays.',
+        },
+        pack_id: {
+          type: 'string',
+          description: 'Optional pack ID used for default column ordering and email draft subject/body templates.',
+        },
         targets: {
           type: 'array',
           items: { type: 'string', enum: ['xlsx', 'csv', 'tsv', 'sheets_values', 'email_drafts'] },
+          description: 'One or more export formats to generate in a single call (xlsx, csv, tsv, sheets_values, email_drafts).',
         },
-        sheet_name: { type: 'string' },
-        csv_bom: { type: 'boolean' },
-        email_options: { type: 'object' },
-        write_to_disk: { type: 'boolean' },
-        filename: { type: 'string' },
+        sheet_name: {
+          type: 'string',
+          description: 'Worksheet tab title for generated OOXML XLSX output (defaults to Sheet1 or pack name).',
+        },
+        csv_bom: {
+          type: 'boolean',
+          description: 'Prepend UTF-8 byte order mark (BOM) to CSV output so Excel opens Korean/CJK characters cleanly (defaults to true).',
+        },
+        email_options: {
+          type: 'object',
+          description: 'Optional structured draft template settings (to_field, subject_template, body_template, cc); produces JSON drafts only with zero outbound sending.',
+        },
+        write_to_disk: {
+          type: 'boolean',
+          description: 'Local stdio only: write exported .xlsx/.csv/.tsv files exclusively inside pinned --out-dir / SHEETPRESS_OUT_DIR.',
+        },
+        filename: {
+          type: 'string',
+          description: 'Optional base filename (without path separators) for local --out-dir disk exports.',
+        },
       },
       additionalProperties: false,
     },
-  },
-  {
+  }),
+  Object.freeze({
     name: 'sheetpress_style_profile',
+    title: 'Manage Local Style DNA and Theme Preview',
     description:
       'Get, update, learn deterministic EN/KO aesthetic feedback (Style DNA), preview classic/modern/futuristic side-by-side, or reset the user taste profile at $0 LLM cost.',
+    annotations: Object.freeze({
+      title: 'Manage Local Style DNA and Theme Preview',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    }),
     inputSchema: {
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['get', 'set', 'learn_feedback', 'preview_matrix', 'reset'] },
-        pack_id: { type: 'string' },
-        category: { type: 'string', enum: ['finance', 'education', 'events', 'operations', 'executive'] },
-        profile: { type: 'object' },
-        feedback: { type: 'object' },
-        row: { type: 'object' },
-        brief: { type: 'object' },
-        options: { type: 'object' },
+        action: {
+          type: 'string',
+          enum: ['get', 'set', 'learn_feedback', 'preview_matrix', 'reset'],
+          description: 'Style DNA operation: get current profile, set validated profile JSON, learn_feedback from EN/KO text, preview_matrix across themes, or reset defaults.',
+        },
+        pack_id: {
+          type: 'string',
+          description: 'Optional document pack ID used to resolve effective theme tokens or render preview_matrix.',
+        },
+        category: {
+          type: 'string',
+          enum: ['finance', 'education', 'events', 'operations', 'executive'],
+          description: 'Optional document category scope (finance, education, events, operations, executive) when applying learn_feedback.',
+        },
+        profile: {
+          type: 'object',
+          description: 'Validated Style DNA profile object supplied for set (or stateless remote get/learn_feedback).',
+        },
+        feedback: {
+          type: 'object',
+          description: 'Deterministic EN/KO feedback object (e.g. { text: "more compact classic serif", preferred_theme, density, primary_hex }) for learn_feedback.',
+        },
+        row: {
+          type: 'object',
+          description: 'Optional sample record object used when rendering action="preview_matrix".',
+        },
+        brief: {
+          type: 'object',
+          description: 'Optional executive brief metadata used when rendering action="preview_matrix" for executive_brief.',
+        },
+        options: {
+          type: 'object',
+          description: 'Optional rendering options (paper_size, density, primary_hex) passed to action="preview_matrix".',
+        },
       },
       additionalProperties: false,
     },
-  },
+  }),
 ]);

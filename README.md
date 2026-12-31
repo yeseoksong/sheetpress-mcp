@@ -131,14 +131,23 @@ Add `mcpServers.sheetpress` to `.cursor/mcp.json`, Antigravity `mcp_config.json`
 
 ## 6 MCP Tools
 
-| Tool | Purpose | Key Guarantees |
-| :--- | :--- | :--- |
-| `sheetpress_list_packs` | List built-in EN/KO document packs (`category`, `locale` filters). | 9 declarative packs with zero LLM calls. |
-| `sheetpress_ingest_normalize` | Parse CSV, TSV, JSON, Markdown tables, or base64 XLSX into validated rows. | BOM-safe, EN/KO header auto-mapping, duplicate and formula-injection flags, universal `row_summary` fallback. |
-| `sheetpress_calc_audit` | Compute line totals, discounts, exclusive/inclusive VAT, reconciliation, rankings, grades, stddev, and IQR outliers. | Exact `BigInt` micro-unit fixed-point math with zero IEEE-754 floating-point drift. |
-| `sheetpress_render_document` | Render HTML or Chromium PDF documents (`per_row` or `combined_pdf`) and 3-way theme preview matrices. | 4 anti-AI-slop themes (`classic`, `modern`, `futuristic`, `minimal`) at `$0` LLM rendering cost. |
-| `sheetpress_export_bundle` | Export normalized rows to OOXML `.xlsx`, RFC-4180 CSV/TSV (optional UTF-8 BOM), Google Sheets 2D arrays, and safe email drafts. | Pure-JS `fflate` `.xlsx` writer; structured drafts only with zero outbound sending. |
-| `sheetpress_style_profile` | Get, set, learn EN/KO aesthetic feedback (`Style DNA`), preview themes side-by-side, or reset the local profile. | Stored locally at `~/.sheetpress/style-profile.json` (256 KB cap, zero PII). |
+Every tool ships full MCP `ToolAnnotations` (`title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and 100% documented `inputSchema` arguments (also exported as `x-mcp-annotations` in OpenAPI 3.1).
+
+| Tool | Read-Only | Purpose | Key Guarantees |
+| :--- | :--- | :--- | :--- |
+| `sheetpress_list_packs` | Yes (`readOnlyHint: true`, `idempotentHint: true`) | List built-in EN/KO document packs (`category`, `locale` filters). | 9 declarative packs with zero LLM calls. |
+| `sheetpress_ingest_normalize` | No (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`) | Parse CSV, TSV, JSON, Markdown tables, or base64 XLSX into validated rows and mint an ephemeral `dataset_ref` handle (evicting oldest entries past capacity). | BOM-safe, EN/KO header auto-mapping, duplicate and formula-injection flags, universal `row_summary` fallback. |
+| `sheetpress_calc_audit` | No (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`) | Compute line totals, discounts, exclusive/inclusive VAT, reconciliation, rankings, grades, stddev, and IQR outliers and mint an ephemeral `dataset_ref` handle. | Exact `BigInt` micro-unit fixed-point math with zero IEEE-754 floating-point drift. |
+| `sheetpress_render_document` | No (`destructiveHint: false`) | Render HTML or Chromium PDF documents (`per_row` or `combined_pdf`) and 3-way theme preview matrices. | 4 anti-AI-slop themes (`classic`, `modern`, `futuristic`, `minimal`) at `$0` LLM rendering cost. |
+| `sheetpress_export_bundle` | No (`destructiveHint: false`) | Export normalized rows to OOXML `.xlsx`, RFC-4180 CSV/TSV (optional UTF-8 BOM), Google Sheets 2D arrays, and safe email drafts. | Pure-JS `fflate` `.xlsx` writer; structured drafts only with zero outbound sending. |
+| `sheetpress_style_profile` | No (`destructiveHint: false`) | Get, set, learn EN/KO aesthetic feedback (`Style DNA`), preview themes side-by-side, or reset the local profile. | Stored locally at `~/.sheetpress/style-profile.json` (256 KB cap, zero PII). |
+
+## 6 MCP Prompts & 4 MCP Resources
+
+Both local `stdio` (`@sheetpress/mcp`) and remote `streamable-http` (`https://mcp.usesheetpress.com/mcp`) expose identical prompt workflows and read-only catalog resources:
+
+- **Prompts (`prompts/list`)**: `audit-and-invoice`, `executive-brief-from-table`, `batch-certificates-or-tickets`, `score-report-audit`, `clean-xlsx-export`, `tune-brand-style`.
+- **Resources (`resources/list`)**: `sheetpress://packs/catalog`, `sheetpress://style/dna`, `sheetpress://pipeline/token-saving-guide`, `sheetpress://tiers/limits-and-upgrade`.
 
 ---
 

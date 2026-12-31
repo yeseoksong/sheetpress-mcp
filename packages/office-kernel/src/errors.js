@@ -1,5 +1,5 @@
 /**
- * Closed 17-code SheetPress Office Kernel error registry, tier limits,
+ * Closed SheetPress Office Kernel error registry, tier limits,
  * and MCP `isError: true` serializer matching core-worker conventions.
  */
 export const TIERS = Object.freeze({
@@ -133,11 +133,27 @@ export const ERROR_CODES = Object.freeze({
     '결제 권한 확인 서버에 일시적으로 연결할 수 없습니다.',
     'Retry shortly; reserved quotas remain protected.'
   ),
+  E_DATASET_EXPIRED: makeErrorDef(
+    'E_DATASET_EXPIRED',
+    410,
+    'Ephemeral dataset_ref handle has expired or was evicted from memory.',
+    '일시 메모리 dataset_ref 핸들이 만료되었거나 해제되었습니다.',
+    'Retry in 1 call using raw_data (+ optional calc_rules), or re-run sheetpress_ingest_normalize.'
+  ),
+  E_OUTPUT_TOO_LARGE: makeErrorDef(
+    'E_OUTPUT_TOO_LARGE',
+    413,
+    'Rendered compact output exceeds the inline context byte cap.',
+    '렌더링된 요약 응답이 인라인 컨텍스트 용량 상한을 초과했습니다.',
+    'Use write_to_disk=true locally via npx -y @sheetpress/mcp --out-dir <dir>, or reduce rows per call.'
+  ),
 });
 
 export class SheetPressError extends Error {
   constructor(code, override = {}) {
-    const def = ERROR_CODES[code] || ERROR_CODES.E_INVALID_INPUT;
+    const def = Object.hasOwn(ERROR_CODES, code)
+      ? ERROR_CODES[code]
+      : ERROR_CODES.E_INVALID_INPUT;
     const message = override.error || def.error;
     super(message);
     this.name = 'SheetPressError';

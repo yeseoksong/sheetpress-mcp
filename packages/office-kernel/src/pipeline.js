@@ -6,6 +6,13 @@ const DEFAULT_MAX_DATASETS = 24;
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
 const TOKENS_PER_RAW_DOC = 4200;
 const USD_PER_OUTPUT_TOKEN = 0.000015;
+export const SHARDED_DATASET_REF_RE = /^ds_([0-9a-f]{2})_[A-Za-z0-9_-]{32,64}$/;
+export const COMPACT_INLINE_MAX_BYTES = Object.freeze({
+  local: 65536,
+  remoteFree: 131072,
+  remotePaid: 524288,
+});
+const VALID_DATASET_REF_RE = /^ds_(?:[0-9a-f]{12}|[0-9a-f]{2}_[A-Za-z0-9_-]{32,64})$/;
 const UPGRADE_ROI_TEXT =
   'Personal ($4.99/mo or $39/yr = $3.25/mo) saves $30+ in LLM tokens on a single 500-row batch (breaks even in ~80 docs), unlocks 500 rows/call (2 MB, saving 9 chunking turns), removes footer branding, and adds 1,000 Cloud PDFs/mo.';
 const INSTANT_UPGRADE_CLI = 'npx -y -p @sheetpress/mcp sheetpress upgrade';
@@ -13,12 +20,32 @@ const INSTANT_UPGRADE_API =
   'POST https://api.usesheetpress.com/v1/public/checkout {"plan_key":"personal_annual","return_page":"mcp"}';
 const INSTANT_UPGRADE_URL = 'https://usesheetpress.com/mcp.html';
 
-function makeDatasetId(seq) {
-  const rand =
-    typeof globalThis.crypto?.randomUUID === 'function'
-      ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)
-      : `${seq}_${Math.floor(Math.random() * 1e9).toString(36)}`;
-  return `ds_${rand}`;
+export function redactDatasetRef(ref) {
+  if (typeof ref !== 'string') return 'ds_[invalid]';
+  const clean = ref.trim();
+  const sharded = SHARDED_DATASET_REF_RE.exec(clean);
+  if (sharded) return `ds_${sharded[1]}_[redacted]`;
+  if (/^ds_[0-9a-f]{12}$/.test(clean)) return `ds_${clean.slice(3, 7)}_[redacted]`;
+  return 'ds_[invalid]';
+}
+
+export function isValidMintedDatasetRef(ref) {
+  return typeof ref === 'string' && VALID_DATASET_REF_RE.test(ref.trim());
+}
+
+function makeDatasetId() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `ds_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  }
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `ds_${hex}`;
+  }
+  throw new SheetPressError('E_INVALID_INPUT', {
+    error: 'Cryptographically secure random generator is unavailable for dataset_ref minting.',
+  });
 }
 
 export function createDatasetStore({ maxEntries = DEFAULT_MAX_DATASETS, ttlMs = DEFAULT_TTL_MS } = {}) {
@@ -63,8 +90,13 @@ export function createDatasetStore({ maxEntries = DEFAULT_MAX_DATASETS, ttlMs = 
       const entry = entries.get(clean);
       if (!entry || nowMs - entry.createdAt > ttlMs) {
         if (entry) entries.delete(clean);
+        if (isValidMintedDatasetRef(clean)) {
+          throw new SheetPressError('E_DATASET_EXPIRED', {
+            error: `Ephemeral dataset_ref "${redactDatasetRef(clean)}" has expired or was evicted from memory.`,
+          });
+        }
         throw new SheetPressError('E_INVALID_INPUT', {
-          error: `Unknown or expired dataset_ref "${clean}". Re-run sheetpress_ingest_normalize or pass raw_data/rows directly.`,
+          error: 'Unknown or malformed dataset_ref. Re-run sheetpress_ingest_normalize or pass raw_data/rows directly.',
         });
       }
       return entry;
@@ -168,10 +200,46 @@ export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free') {
   };
 }
 
+export function summarizeRenderCompact(
+  rendered,
+  { auditSummary = null, tokenEconomics = null, maxInlineBytes = 65536 } = {}
+) {
+  const docs = Array.isArray(rendered?.documents)
+    ? rendered.documents.map((d) => ({
+        suggested_filename: d.suggested_filename,
+        template_id: d.template_id,
+        theme: d.theme,
+        has_cjk: Boolean(d.has_cjk),
+        html: d.html,
+      }))
+    : [];
+  const payload = {
+    ok: true,
+    compact: true,
+    pack_id: rendered?.pack_id || null,
+    mode: rendered?.mode || 'per_row',
+    document_count: docs.length,
+    documents: docs,
+    warnings: Array.isArray(rendered?.warnings) ? rendered.warnings : [],
+    branding_removed: Boolean(rendered?.branding_removed),
+    metered_count: Number(rendered?.metered_count ?? docs.length),
+    ...(auditSummary ? { audit_summary: auditSummary } : {}),
+    ...(tokenEconomics ? { token_economics: tokenEconomics } : {}),
+  };
+  const byteLen = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
+  if (maxInlineBytes > 0 && byteLen > maxInlineBytes) {
+    throw new SheetPressError('E_OUTPUT_TOO_LARGE', {
+      error: `Compact inline render output (${byteLen} bytes) exceeds ${maxInlineBytes} byte cap.`,
+    });
+  }
+  return payload;
+}
+
 export function resolvePipelineRows({
   rawArgs = {},
   ent = { rowLimit: 50, maxBytes: 262144, row_limit: 50, max_bytes: 262144 },
   datasetStore = null,
+  preloadedDataset = null,
   nowMs = Date.now(),
   requireRows = false,
 } = {}) {
@@ -185,7 +253,18 @@ export function resolvePipelineRows({
   let auditSummary = null;
   let rawRowsTokensAvoided = 0;
 
-  if (rawArgs.dataset_ref !== undefined && rawArgs.dataset_ref !== null && rawArgs.dataset_ref !== '') {
+  if (preloadedDataset) {
+    rows = Array.isArray(preloadedDataset.rows) ? preloadedDataset.rows : [];
+    if (!headers && Array.isArray(preloadedDataset.headers) && preloadedDataset.headers.length > 0) {
+      headers = preloadedDataset.headers;
+    }
+    if (!detectedPack && preloadedDataset.detected_pack) detectedPack = preloadedDataset.detected_pack;
+    if (!mapping && preloadedDataset.mapping && Object.keys(preloadedDataset.mapping).length > 0) {
+      mapping = preloadedDataset.mapping;
+    }
+    if (preloadedDataset.audit_summary) auditSummary = preloadedDataset.audit_summary;
+    rawRowsTokensAvoided = estimateRowTokens(rows);
+  } else if (rawArgs.dataset_ref !== undefined && rawArgs.dataset_ref !== null && rawArgs.dataset_ref !== '') {
     if (!datasetStore) {
       throw new SheetPressError('E_INVALID_INPUT', {
         error: 'dataset_ref store is unavailable in this runtime; pass raw_data or rows directly.',
@@ -289,8 +368,9 @@ export function buildOpenApiSpec({ serverVersion = '1.0.2', toolDefs = [] } = {}
     paths[`/v1/tools/${tool.name}`] = {
       post: {
         operationId: tool.name,
-        summary: tool.description.slice(0, 120),
+        summary: tool.title || tool.description.slice(0, 120),
         description: tool.description,
+        ...(tool.annotations ? { 'x-mcp-annotations': tool.annotations } : {}),
         security: [{}, { bearerAuth: [] }],
         requestBody: {
           required: false,
