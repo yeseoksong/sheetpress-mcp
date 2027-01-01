@@ -96,7 +96,7 @@ export const ERROR_CODES = Object.freeze({
     402,
     'Remote cloud PDF rendering requires a paid SheetPress plan or free local @sheetpress/mcp.',
     '원격 클라우드 PDF 생성은 유료 플랜 또는 무료 로컬 @sheetpress/mcp가 필요합니다.',
-    'Run locally with npx -y @sheetpress/mcp or upgrade at https://usesheetpress.com/mcp'
+    'Run locally with npx -y @sheetpress/mcp, run "npx -y -p @sheetpress/mcp sheetpress upgrade", or visit https://usesheetpress.com/mcp.html'
   ),
   E_QUOTA_EXCEEDED: makeErrorDef(
     'E_QUOTA_EXCEEDED',

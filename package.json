@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "verify": "node scripts/verify-listing.mjs",
-    "test": "node scripts/smoke-mcp.mjs"
+    "test": "node scripts/smoke-mcp.mjs",
+    "bench": "node scripts/bench-tokens.mjs"
   }
 }

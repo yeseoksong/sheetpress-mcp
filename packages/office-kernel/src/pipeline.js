@@ -4,8 +4,8 @@ import { calcAudit } from './calc.js';
 
 const DEFAULT_MAX_DATASETS = 24;
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
-const TOKENS_PER_RAW_DOC = 4200;
 const USD_PER_OUTPUT_TOKEN = 0.000015;
+const UTF8_ENCODER = new TextEncoder();
 export const SHARDED_DATASET_REF_RE = /^ds_([0-9a-f]{2})_[A-Za-z0-9_-]{32,64}$/;
 export const COMPACT_INLINE_MAX_BYTES = Object.freeze({
   local: 65536,
@@ -13,12 +13,19 @@ export const COMPACT_INLINE_MAX_BYTES = Object.freeze({
   remotePaid: 524288,
 });
 const VALID_DATASET_REF_RE = /^ds_(?:[0-9a-f]{12}|[0-9a-f]{2}_[A-Za-z0-9_-]{32,64})$/;
-const UPGRADE_ROI_TEXT =
-  'Personal ($4.99/mo or $39/yr = $3.25/mo) saves $30+ in LLM tokens on a single 500-row batch (breaks even in ~80 docs), unlocks 500 rows/call (2 MB, saving 9 chunking turns), removes footer branding, and adds 1,000 Cloud PDFs/mo.';
 const INSTANT_UPGRADE_CLI = 'npx -y -p @sheetpress/mcp sheetpress upgrade';
-const INSTANT_UPGRADE_API =
-  'POST https://api.usesheetpress.com/v1/public/checkout {"plan_key":"personal_annual","return_page":"mcp"}';
 const INSTANT_UPGRADE_URL = 'https://usesheetpress.com/mcp.html';
+
+export function utf8ByteLength(value) {
+  if (typeof value === 'string') return UTF8_ENCODER.encode(value).byteLength;
+  if (value instanceof Uint8Array) return value.byteLength;
+  if (value == null) return 0;
+  try {
+    return UTF8_ENCODER.encode(JSON.stringify(value)).byteLength;
+  } catch {
+    return 0;
+  }
+}
 
 export function redactDatasetRef(ref) {
   if (typeof ref !== 'string') return 'ds_[invalid]';
@@ -109,37 +116,207 @@ export function createDatasetStore({ maxEntries = DEFAULT_MAX_DATASETS, ttlMs = 
 
 export function estimateRowTokens(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return 0;
-  try {
-    return Math.max(120, Math.round(JSON.stringify(rows).length / 4));
-  } catch {
-    return rows.length * 40;
+  const bytes = utf8ByteLength(rows);
+  if (bytes > 0) return Math.round(bytes / 4);
+  return rows.length * 40;
+}
+
+export function deriveContextSavings(baselineBytes, replyBytes) {
+  const safeBaseline = Math.max(0, Math.round(Number(baselineBytes) || 0));
+  const safeReply = Math.max(0, Math.round(Number(replyBytes) || 0));
+  if (safeBaseline <= 0) {
+    return {
+      estimated_output_tokens_saved: 0,
+      estimated_api_usd_saved: 0,
+      context_reduction_pct: 0,
+    };
   }
+  const netBytes = Math.max(0, safeBaseline - safeReply);
+  const savedTokens = Math.round(netBytes / 4);
+  return {
+    estimated_output_tokens_saved: savedTokens,
+    estimated_api_usd_saved: Number((savedTokens * USD_PER_OUTPUT_TOKEN).toFixed(2)),
+    context_reduction_pct: Number((Math.max(0, 1 - safeReply / safeBaseline) * 100).toFixed(2)),
+  };
+}
+
+export function bundleArtifactBytes(bundle) {
+  if (!bundle || typeof bundle !== 'object') {
+    return { xlsxBytes: 0, textBytes: 0, writtenBytes: 0, omittedInlineBytes: 0 };
+  }
+  const xlsxB64 = typeof bundle.xlsx_base64 === 'string' ? bundle.xlsx_base64 : '';
+  let xlsxBytes = 0;
+  if (xlsxB64.length > 0) {
+    const pad = xlsxB64.endsWith('==') ? 2 : xlsxB64.endsWith('=') ? 1 : 0;
+    xlsxBytes = Math.max(0, Math.floor((xlsxB64.length * 3) / 4) - pad);
+  }
+  const csvBytes = typeof bundle.csv === 'string' ? utf8ByteLength(bundle.csv) : 0;
+  const tsvBytes = typeof bundle.tsv === 'string' ? utf8ByteLength(bundle.tsv) : 0;
+  const textBytes = csvBytes + tsvBytes;
+  return {
+    xlsxBytes,
+    textBytes,
+    writtenBytes: xlsxBytes + textBytes,
+    omittedInlineBytes: (xlsxB64 ? utf8ByteLength(xlsxB64) : 0) + textBytes,
+  };
+}
+
+const COMPACT_CELL_MAX_CHARS = 256;
+const COMPACT_SAMPLE_MAX_BYTES = 4096;
+
+function truncateCompactValue(val, depth = 0) {
+  if (typeof val === 'string') {
+    if (val.length <= COMPACT_CELL_MAX_CHARS) return val;
+    const head = val.slice(0, COMPACT_CELL_MAX_CHARS);
+    const droppedBytes = Math.max(1, utf8ByteLength(val) - utf8ByteLength(head));
+    return `${head}...[+${droppedBytes} bytes]`;
+  }
+  if (depth >= 3 || val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    return val.slice(0, 20).map((item) => truncateCompactValue(item, depth + 1));
+  }
+  const out = {};
+  const keys = Object.keys(val);
+  for (let i = 0; i < keys.length && i < 64; i++) {
+    const k = keys[i];
+    out[k] = truncateCompactValue(val[k], depth + 1);
+  }
+  if (keys.length > 64) {
+    out.__truncated_keys = keys.length - 64;
+  }
+  return out;
+}
+
+function boundCompactSampleRow(row) {
+  if (!row || typeof row !== 'object') return null;
+  const truncated = truncateCompactValue(row, 0);
+  if (utf8ByteLength(truncated) <= COMPACT_SAMPLE_MAX_BYTES) return truncated;
+  const compact = {};
+  let running = 2;
+  for (const [k, v] of Object.entries(truncated)) {
+    const entryBytes = utf8ByteLength(k) + utf8ByteLength(v) + 6;
+    if (running + entryBytes > COMPACT_SAMPLE_MAX_BYTES) {
+      compact.__truncated = true;
+      break;
+    }
+    compact[k] = v;
+    running += entryBytes;
+  }
+  return compact;
 }
 
 export function estimateTokenEconomics({
   rowCount = 1,
-  docCount = 0,
   rawRowsTokensAvoided = 0,
+  artifactBytes = 0,
+  inlineTextBytes = null,
+  omittedBytes = 0,
+  pdfBytes = 0,
+  deliveredInline = false,
   plan = 'free',
 } = {}) {
-  const safeDocs = Math.max(0, Number(docCount) || 0);
-  const safeAvoided = Math.max(0, Math.round(Number(rawRowsTokensAvoided) || 0));
-  const savedTokens = safeDocs * TOKENS_PER_RAW_DOC + safeAvoided;
+  const safeArtifactBytes = Math.max(0, Math.round(Number(artifactBytes) || 0));
+  const safeInlineTextBytes = inlineTextBytes === null || inlineTextBytes === undefined
+    ? null
+    : Math.max(0, Math.round(Number(inlineTextBytes) || 0));
+  const safeOmittedBytes = Math.max(0, Math.round(Number(omittedBytes) || 0));
+  const safePdfBytes = Math.max(0, Math.round(Number(pdfBytes) || 0));
+  const safeAvoidedTokens = Math.max(0, Math.round(Number(rawRowsTokensAvoided) || 0));
+  const baselineBytes = safeOmittedBytes > 0 ? safeOmittedBytes : safeArtifactBytes;
+
+  let savedTokens = 0;
+  if (deliveredInline) {
+    // Inline outputs still save LLM output generation tokens for text/HTML the kernel generated,
+    // excluding binary ZIP payloads (xlsx) that an LLM cannot directly emit, and NEVER claiming
+    // context-window reduction because the artifact is returned inline.
+    const generatableBytes = safeInlineTextBytes !== null ? safeInlineTextBytes : safeArtifactBytes;
+    savedTokens = generatableBytes > 0
+      ? Math.round(generatableBytes / 4)
+      : safeAvoidedTokens;
+  } else if (baselineBytes > 0) {
+    savedTokens = Math.round(baselineBytes / 4);
+  } else if (safeAvoidedTokens > 0) {
+    savedTokens = safeAvoidedTokens;
+  }
+
   const savedUsd = Number((savedTokens * USD_PER_OUTPUT_TOKEN).toFixed(2));
   const out = {
+    method: 'measured_utf8_bytes',
     llm_render_tokens_used: 0,
     estimated_output_tokens_saved: savedTokens,
     estimated_api_usd_saved: savedUsd,
     row_count: Math.max(0, Number(rowCount) || 0),
     plan: String(plan || 'free'),
   };
-  if (out.plan === 'free') {
-    out.upgrade_roi = UPGRADE_ROI_TEXT;
-    out.instant_upgrade_cli = INSTANT_UPGRADE_CLI;
-    out.instant_upgrade_api = INSTANT_UPGRADE_API;
-    out.instant_upgrade_url = INSTANT_UPGRADE_URL;
+  if (safeArtifactBytes > 0) out.artifact_bytes = safeArtifactBytes;
+  if (safePdfBytes > 0) out.pdf_bytes = safePdfBytes;
+  if (safeOmittedBytes > 0 && safeOmittedBytes !== safeArtifactBytes) {
+    out.omitted_payload_bytes = safeOmittedBytes;
   }
+  if (deliveredInline) out.delivered_inline = true;
   return out;
+}
+
+export function finalizeTokenEconomics(payload) {
+  if (!payload || typeof payload !== 'object' || !payload.token_economics || typeof payload.token_economics !== 'object') {
+    const text = JSON.stringify(payload);
+    return { payload, text, bytes: utf8ByteLength(text), iterations: 0 };
+  }
+  const te = { ...payload.token_economics };
+  const artifactBytes = Math.max(0, Math.round(Number(te.artifact_bytes) || 0));
+  const omittedBytes = Math.max(0, Math.round(Number(te.omitted_payload_bytes) || 0));
+  const deliveredInline = Boolean(te.delivered_inline);
+  const baselineBytes = omittedBytes > 0 ? omittedBytes : artifactBytes;
+  const outPayload = { ...payload, token_economics: te };
+
+  const applyState = (n) => {
+    te.reply_bytes = n;
+    if (!deliveredInline && baselineBytes > 0) {
+      const derived = deriveContextSavings(baselineBytes, n);
+      te.estimated_output_tokens_saved = derived.estimated_output_tokens_saved;
+      te.estimated_api_usd_saved = derived.estimated_api_usd_saved;
+      te.context_reduction_pct = derived.context_reduction_pct;
+    }
+    const serialized = JSON.stringify(outPayload);
+    return { serialized, len: utf8ByteLength(serialized) };
+  };
+
+  te.reply_bytes = 0;
+  if (!deliveredInline && baselineBytes > 0) {
+    te.context_reduction_pct = 0;
+  }
+  let current = utf8ByteLength(JSON.stringify(outPayload));
+  let maxSeen = current;
+  let iterations = 0;
+
+  // Fast fixed-point search (<= 4 passes); converges with 0 padding for >99.9% of payloads
+  for (let pass = 0; pass < 4; pass++) {
+    iterations += 1;
+    const { serialized, len } = applyState(current);
+    if (len > maxSeen) maxSeen = len;
+    if (len === current) {
+      return { payload: outPayload, text: serialized, bytes: len, iterations };
+    }
+    current = len;
+  }
+
+  // Deterministic oscillation resolution (<= 3 passes, total <= 7):
+  // Pick N >= maxSeen with L(N) <= N, then pad (N - L(N)) valid JSON trailing spaces
+  // so utf8ByteLength(text) === N === reply_bytes AND every derived metric is 100% exact for N.
+  let target = maxSeen;
+  for (let pass = 0; pass < 3; pass++) {
+    iterations += 1;
+    const { serialized, len } = applyState(target);
+    if (len <= target) {
+      const padded = len < target ? `${serialized}${' '.repeat(target - len)}` : serialized;
+      return { payload: outPayload, text: padded, bytes: target, iterations };
+    }
+    target = len;
+  }
+  const finalState = applyState(target);
+  const pad = Math.max(0, target - finalState.len);
+  const finalText = pad > 0 ? `${finalState.serialized}${' '.repeat(pad)}` : finalState.serialized;
+  return { payload: outPayload, text: finalText, bytes: utf8ByteLength(finalText), iterations };
 }
 
 export function buildFreeTierLimitHint(baseMessage = '') {
@@ -153,7 +330,7 @@ export function buildFreeTierLimitHint(baseMessage = '') {
 
 export function summarizeIngestCompact(ingestRes, datasetRef, plan = 'free') {
   const rows = ingestRes?.normalized_rows || [];
-  const avoided = estimateRowTokens(rows);
+  const omittedBytes = utf8ByteLength(rows);
   const issues = Array.isArray(ingestRes?.issues) ? ingestRes.issues : [];
   return {
     ok: true,
@@ -165,12 +342,12 @@ export function summarizeIngestCompact(ingestRes, datasetRef, plan = 'free') {
     row_count: ingestRes?.stats?.row_count ?? rows.length,
     headers: ingestRes?.headers || [],
     mapping: ingestRes?.mapping || {},
-    sample_row: rows[0] || null,
+    sample_row: boundCompactSampleRow(rows[0] || null),
     stats: ingestRes?.stats || null,
-    issues_sample: issues.slice(0, 20),
+    issues_sample: issues.slice(0, 20).map((item) => truncateCompactValue(item, 0)),
     token_economics: estimateTokenEconomics({
       rowCount: ingestRes?.stats?.row_count ?? rows.length,
-      rawRowsTokensAvoided: avoided,
+      omittedBytes,
       plan,
     }),
   };
@@ -178,7 +355,7 @@ export function summarizeIngestCompact(ingestRes, datasetRef, plan = 'free') {
 
 export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free') {
   const rows = auditRes?.computed_rows || [];
-  const avoided = estimateRowTokens(rows);
+  const omittedBytes = utf8ByteLength(rows);
   return {
     ok: true,
     compact: true,
@@ -187,14 +364,14 @@ export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free') {
     row_count: auditRes?.summary?.row_count ?? rows.length,
     totals: auditRes?.totals || null,
     aggregations: auditRes?.aggregations || null,
-    rankings: (auditRes?.rankings || []).slice(0, 20),
-    discrepancies: (auditRes?.discrepancies || []).slice(0, 20),
-    anomalies: (auditRes?.anomalies || []).slice(0, 20),
-    duplicates: (auditRes?.duplicates || []).slice(0, 20),
+    rankings: (auditRes?.rankings || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
+    discrepancies: (auditRes?.discrepancies || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
+    anomalies: (auditRes?.anomalies || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
+    duplicates: (auditRes?.duplicates || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
     summary: auditRes?.summary || null,
     token_economics: estimateTokenEconomics({
       rowCount: auditRes?.summary?.row_count ?? rows.length,
-      rawRowsTokensAvoided: avoided,
+      omittedBytes,
       plan,
     }),
   };
@@ -226,13 +403,15 @@ export function summarizeRenderCompact(
     ...(auditSummary ? { audit_summary: auditSummary } : {}),
     ...(tokenEconomics ? { token_economics: tokenEconomics } : {}),
   };
-  const byteLen = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
-  if (maxInlineBytes > 0 && byteLen > maxInlineBytes) {
+  const finalized = finalizeTokenEconomics(payload);
+  if (maxInlineBytes > 0 && finalized.bytes > maxInlineBytes) {
     throw new SheetPressError('E_OUTPUT_TOO_LARGE', {
-      error: `Compact inline render output (${byteLen} bytes) exceeds ${maxInlineBytes} byte cap.`,
+      error: `Compact inline render output (${finalized.bytes} bytes) exceeds ${maxInlineBytes} byte cap.`,
+      hint: 'Retry with write_to_disk=true (and --out-dir) to keep replies under the compact cap.',
+      details: { actual_bytes: finalized.bytes, max_bytes: maxInlineBytes },
     });
   }
-  return payload;
+  return finalized.payload;
 }
 
 export function resolvePipelineRows({

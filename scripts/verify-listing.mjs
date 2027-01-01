@@ -29,6 +29,7 @@ const REQUIRED_FILES = [
   '.github/workflows/codeql.yml',
   'scripts/verify-listing.mjs',
   'scripts/smoke-mcp.mjs',
+  'scripts/bench-tokens.mjs',
   'examples/invoice-sample.csv',
   'examples/invoice-audit.json',
   'examples/invoice-classic.pdf',

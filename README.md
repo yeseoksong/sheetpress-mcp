@@ -28,6 +28,12 @@ Context estimates cover ingest, audit, and render (`~4 UTF-8 bytes/token` baseli
 - **`per_row` mode (N individual files)**: Because `sheetpress_render_document` returns every written `output_path` in `files[]`, actual 3-step `content[0].text` scales linearly (`10,696 B` / `19,666 B` / `91,272 B` = `~2,674` / `~4,917` / `~22,818` est. tokens), still reducing context by **`97.23%` / `97.45%` / `97.64%`** vs. raw HTML (`257 ms` / `531 ms` / `2,719 ms` warm incl. `N` file writes + `.xlsx`).
 - **Exact `BigInt` micro-unit (`10^6`) math vs. identical-order JS float**: Standard JS `(1.005).toFixed(2)` returns `"1.00"`, `(35.855).toFixed(2)` returns `"35.85"`, and `(10.075).toFixed(2)` returns `"10.07"` (`$46.92` vs. exact half-up `$46.95`). Using the exact same per-line rounding order (`round2(gross) -> round2(discount) -> net -> round2(tax) -> total`), JS `toFixed(2)` drifted `+$0.02` at 100 rows (`$15,409.60` vs. `$15,409.58`) and **`+$0.10`** at 500 rows (`$78,407.97` vs. `BigInt` `$78,407.87`).
 - **Plan scaling**: Free (`npx -y @sheetpress/mcp`, `$0`) handles `50` rows/batch with unlimited local Chromium PDFs and footer attribution; Personal (`$4.99/mo or $39/yr`, equivalent to `$3.25/mo`) handles `500` rows/batch in 1 batch, removes footer attribution, and includes `1,000` remote Cloud PDFs/mo.
+- **Reproduce locally in <1 second (also enforced in GitHub Actions CI)**:
+  ```bash
+  npm install --omit=dev --ignore-scripts
+  npm run bench            # human-readable table (50/100/500 rows + IEEE-754 drift control)
+  npm run bench -- --json  # machine-readable JSON for AI agent self-verification
+  ```
 
 Programmatic self-serve upgrade CLI: `npx -y -p @sheetpress/mcp sheetpress upgrade` (returns Polar checkout URL + `claim_nonce`; retrieve your one-time `sp_live_...` API key via `sheetpress claim-key`).
 

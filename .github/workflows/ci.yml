@@ -46,3 +46,6 @@ jobs:
 
       - name: Run stdio MCP server smoke test
         run: npm test
+
+      - name: Run reproducible token & BigInt benchmark
+        run: npm run bench

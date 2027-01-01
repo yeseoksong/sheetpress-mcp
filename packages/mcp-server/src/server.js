@@ -14,6 +14,8 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import {
   COMPACT_INLINE_MAX_BYTES,
+  utf8ByteLength,
+  bundleArtifactBytes,
   SheetPressError,
   toMcpErrorResult,
   TOOL_DEFINITIONS,
@@ -34,6 +36,7 @@ import {
   validateStyleProfile,
   createDatasetStore,
   estimateTokenEconomics,
+  finalizeTokenEconomics,
   buildFreeTierLimitHint,
   summarizeIngestCompact,
   summarizeAuditCompact,
@@ -48,8 +51,9 @@ const SERVER_VERSION = '1.0.2';
 const defaultDatasetStore = createDatasetStore();
 
 function okJsonResult(payload) {
+  const { text } = finalizeTokenEconomics(payload);
   return {
-    content: [{ type: 'text', text: JSON.stringify(payload) }],
+    content: [{ type: 'text', text }],
   };
 }
 
@@ -216,7 +220,11 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
     return okJsonResult({
       ...res,
       dataset_ref: datasetRef,
-      token_economics: estimateTokenEconomics({ rowCount: res.stats?.row_count ?? res.normalized_rows?.length ?? 0, plan: ent.plan }),
+      token_economics: estimateTokenEconomics({
+        rowCount: res.stats?.row_count ?? res.normalized_rows?.length ?? 0,
+        deliveredInline: true,
+        plan: ent.plan,
+      }),
     });
   },
 
@@ -269,6 +277,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       token_economics: estimateTokenEconomics({
         rowCount: res.summary?.row_count ?? res.computed_rows?.length ?? 0,
         rawRowsTokensAvoided: resolved.rawRowsTokensAvoided,
+        deliveredInline: true,
         plan: ent.plan,
       }),
     });
@@ -354,6 +363,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         brief: rawArgs.brief,
         options: rawArgs.options,
       });
+      const matrixHtmlBytes = utf8ByteLength(matrix.html);
       if (writeToDisk) {
         const outPath = writeExclusiveFile(outDir, rawArgs.filename || 'theme-preview.html', '.html', matrix.html);
         return okJsonResult({
@@ -364,7 +374,9 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
           token_economics: estimateTokenEconomics({
             rowCount: 1,
             docCount: 3,
-            rawRowsTokensAvoided: resolved.rawRowsTokensAvoided,
+            artifactBytes: matrixHtmlBytes,
+            omittedBytes: matrixHtmlBytes,
+            deliveredInline: false,
             plan: ent.plan,
           }),
         });
@@ -374,7 +386,8 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         token_economics: estimateTokenEconomics({
           rowCount: 1,
           docCount: 3,
-          rawRowsTokensAvoided: resolved.rawRowsTokensAvoided,
+          artifactBytes: matrixHtmlBytes,
+          deliveredInline: true,
           plan: ent.plan,
         }),
       });
@@ -401,12 +414,11 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
     delete renderArgs.compact;
 
     const rendered = renderDocumentHtml(renderArgs);
-    const tokenEconomics = estimateTokenEconomics({
-      rowCount: Array.isArray(targetRows) ? targetRows.length : 1,
-      docCount: rendered.documents.length,
-      rawRowsTokensAvoided: resolved.rawRowsTokensAvoided,
-      plan: ent.plan,
-    });
+    const renderedHtmlBytes = rendered.documents.reduce(
+      (acc, doc) => acc + utf8ByteLength(doc.html),
+      0
+    );
+    const rowCount = Array.isArray(targetRows) ? targetRows.length : 1;
 
     if (rendered.updated_profile && !rawArgs.style_profile) {
       saveStyleProfile(rendered.updated_profile, profilePath);
@@ -414,6 +426,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
 
     if (format === 'pdf_base64') {
       const pdfResults = [];
+      let totalPdfBytes = 0;
       for (let i = 0; i < rendered.documents.length; i++) {
         const doc = rendered.documents[i];
         const fname = rendered.documents.length === 1 && rawArgs.filename
@@ -425,12 +438,23 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
           filename: fname,
           chromePathOverride: ctx.chromePathOverride,
         });
+        totalPdfBytes += Number(out.bytes) || 0;
         const item = { ...out, template_id: doc.template_id, theme: doc.theme, has_cjk: doc.has_cjk };
         if (writeToDisk && rawArgs.compact) {
           delete item.pdf_base64;
         }
         pdfResults.push(item);
       }
+      const isOffContextPdf = writeToDisk && Boolean(rawArgs.compact);
+      const pdfTokenEconomics = estimateTokenEconomics({
+        rowCount,
+        docCount: rendered.documents.length,
+        artifactBytes: renderedHtmlBytes,
+        omittedBytes: isOffContextPdf ? renderedHtmlBytes : 0,
+        pdfBytes: totalPdfBytes,
+        deliveredInline: !isOffContextPdf,
+        plan: ent.plan,
+      });
       const pdfPayload = {
         ok: true,
         ...(rawArgs.compact ? { compact: true, document_count: pdfResults.length } : {}),
@@ -440,19 +464,19 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         branding_removed: rendered.branding_removed,
         metered_count: rendered.metered_count,
         ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
-        token_economics: tokenEconomics,
+        token_economics: pdfTokenEconomics,
       };
+      const finalized = finalizeTokenEconomics(pdfPayload);
       if (rawArgs.compact) {
         const maxInlineBytes = COMPACT_INLINE_MAX_BYTES['local'];
-        const actualBytes = Buffer.byteLength(JSON.stringify(pdfPayload), 'utf8');
-        if (actualBytes > maxInlineBytes) {
+        if (finalized.bytes > maxInlineBytes) {
           throw new SheetPressError('E_OUTPUT_TOO_LARGE', {
-            error: `Compact PDF payload (${actualBytes} bytes) exceeds inline cap (${maxInlineBytes} bytes). Pass write_to_disk=true with --out-dir.`,
-            details: { actual_bytes: actualBytes, max_bytes: maxInlineBytes },
+            error: `Compact PDF payload (${finalized.bytes} bytes) exceeds inline cap (${maxInlineBytes} bytes). Pass write_to_disk=true with --out-dir.`,
+            details: { actual_bytes: finalized.bytes, max_bytes: maxInlineBytes },
           });
         }
       }
-      return okJsonResult(pdfPayload);
+      return { content: [{ type: 'text', text: finalized.text }] };
     }
 
     if (writeToDisk) {
@@ -473,15 +497,30 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         files: written,
         warnings: rendered.warnings,
         ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
-        token_economics: tokenEconomics,
+        token_economics: estimateTokenEconomics({
+          rowCount,
+          docCount: rendered.documents.length,
+          artifactBytes: renderedHtmlBytes,
+          omittedBytes: renderedHtmlBytes,
+          deliveredInline: false,
+          plan: ent.plan,
+        }),
       });
     }
+
+    const inlineTokenEconomics = estimateTokenEconomics({
+      rowCount,
+      docCount: rendered.documents.length,
+      artifactBytes: renderedHtmlBytes,
+      deliveredInline: true,
+      plan: ent.plan,
+    });
 
     if (rawArgs.compact) {
       return okJsonResult(
         summarizeRenderCompact(rendered, {
           auditSummary: resolved.audit_summary,
-          tokenEconomics,
+          tokenEconomics: inlineTokenEconomics,
           maxInlineBytes: COMPACT_INLINE_MAX_BYTES['local'],
         })
       );
@@ -490,7 +529,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
     return okJsonResult({
       ...rendered,
       ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
-      token_economics: tokenEconomics,
+      token_economics: inlineTokenEconomics,
     });
   },
 
@@ -516,17 +555,14 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       email_options: rawArgs.email_options,
       max_rows: ent.row_limit,
     });
-    const tokenEconomics = estimateTokenEconomics({
-      rowCount: bundle.row_count || resolved.rows.length,
-      docCount: 0,
-      rawRowsTokensAvoided: resolved.rawRowsTokensAvoided,
-      plan: ent.plan,
-    });
+    const { writtenBytes, textBytes, omittedInlineBytes } = bundleArtifactBytes(bundle);
+    const xlsxBuf = bundle.xlsx_base64 ? Buffer.from(bundle.xlsx_base64, 'base64') : null;
+
     if (writeToDisk) {
       const base = rawArgs.filename || rawArgs.sheet_name || rawArgs.pack_id || resolved.detected_pack || 'export';
       const written = {};
-      if (bundle.xlsx_base64) {
-        written.xlsx = writeExclusiveFile(outDir, base, '.xlsx', Buffer.from(bundle.xlsx_base64, 'base64'));
+      if (xlsxBuf) {
+        written.xlsx = writeExclusiveFile(outDir, base, '.xlsx', xlsxBuf);
       }
       if (bundle.csv) {
         written.csv = writeExclusiveFile(outDir, base, '.csv', bundle.csv);
@@ -540,14 +576,39 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         row_count: bundle.row_count,
         headers: bundle.headers,
         ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
-        token_economics: tokenEconomics,
+        token_economics: estimateTokenEconomics({
+          rowCount: bundle.row_count || resolved.rows.length,
+          artifactBytes: writtenBytes,
+          omittedBytes: omittedInlineBytes,
+          deliveredInline: false,
+          plan: ent.plan,
+        }),
       });
     }
-    return okJsonResult({
+    const inlineExportPayload = {
       ...bundle,
       ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
-      token_economics: tokenEconomics,
-    });
+      token_economics: estimateTokenEconomics({
+        rowCount: bundle.row_count || resolved.rows.length,
+        artifactBytes: writtenBytes,
+        inlineTextBytes: textBytes,
+        rawRowsTokensAvoided: resolved.rawRowsTokensAvoided,
+        deliveredInline: true,
+        plan: ent.plan,
+      }),
+    };
+    const finalizedExport = finalizeTokenEconomics(inlineExportPayload);
+    if (rawArgs.compact) {
+      const maxInlineBytes = COMPACT_INLINE_MAX_BYTES['local'];
+      if (finalizedExport.bytes > maxInlineBytes) {
+        throw new SheetPressError('E_OUTPUT_TOO_LARGE', {
+          error: `Compact inline export output (${finalizedExport.bytes} bytes) exceeds ${maxInlineBytes} byte cap.`,
+          hint: 'Retry with write_to_disk=true (and --out-dir) to keep replies under the compact cap.',
+          details: { actual_bytes: finalizedExport.bytes, max_bytes: maxInlineBytes },
+        });
+      }
+    }
+    return { content: [{ type: 'text', text: finalizedExport.text }] };
   },
 });
 
