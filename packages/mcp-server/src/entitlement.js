@@ -18,6 +18,12 @@ function freeEntitlement() {
   };
 }
 
+function stripTrailingSlashes(raw) {
+  let end = raw.length;
+  while (end > 0 && raw.charCodeAt(end - 1) === 47) end -= 1;
+  return end === raw.length ? raw : raw.slice(0, end);
+}
+
 export async function resolveLocalEntitlement({
   apiKey = process.env.SHEETPRESS_API_KEY || '',
   apiBaseUrl = process.env.SHEETPRESS_API_BASE || DEFAULT_API_BASE,
@@ -35,7 +41,7 @@ export async function resolveLocalEntitlement({
 
   let res;
   try {
-    res = await fetchImpl(`${String(apiBaseUrl).replace(/\/+$/, '')}/v1/keys/verify`, {
+    res = await fetchImpl(`${stripTrailingSlashes(String(apiBaseUrl))}/v1/keys/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ api_key: cleanKey }),

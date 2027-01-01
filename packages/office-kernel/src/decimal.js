@@ -45,12 +45,23 @@ function pow10(exp) {
   return out;
 }
 
+const LEADING_CURRENCY_CHARS = new Set(['$', '\u20AC', '\u00A3', '\u20A9', '\u00A5']);
+
+function stripLeadingCurrencyAndTrim(rawStr) {
+  const trimmed = String(rawStr).trim();
+  let start = 0;
+  while (start < trimmed.length && (LEADING_CURRENCY_CHARS.has(trimmed[start]) || /\s/.test(trimmed[start]))) {
+    start += 1;
+  }
+  return start === 0 ? trimmed : trimmed.slice(start).trim();
+}
+
 /**
  * Normalizes a monetary/numeric string honoring explicit numberLocale.
  * Throws E_AMBIGUOUS_NUMBER when strict && numberLocale === 'auto' && "1.234"-style ambiguity occurs.
  */
 function normalizeDecimalString(rawStr, numberLocale = 'auto', strict = false) {
-  let s = String(rawStr).trim().replace(/^[$\u20AC\u00A3\u20A9\u00A5\s]+/, '').replace(/\s+$/, '');
+  let s = stripLeadingCurrencyAndTrim(rawStr);
   if (!s) {
     throw new SheetPressError('E_UNSAFE_NUMBER', { error: 'Empty numeric value.' });
   }
