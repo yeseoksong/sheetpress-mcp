@@ -16,6 +16,12 @@ import {
   buildOpenApiSpec,
 } from '@sheetpress/office-kernel';
 import { loadStyleProfile, saveStyleProfile } from '../src/profile-store.js';
+import {
+  loadTokenStats,
+  resetTokenStats,
+  buildStatsReport,
+  formatStatsText,
+} from '../src/savings-ledger.js';
 import { renderLocalPdf, writeExclusiveFile } from '../src/local-pdf.js';
 
 const DEFAULT_API_BASE = 'https://api.usesheetpress.com';
@@ -301,6 +307,14 @@ export async function runCli(argv = process.argv.slice(2)) {
     return;
   }
 
+  if (cmd === 'stats') {
+    const statsPath = getFlag(argv, '--stats-path');
+    const stats = hasFlag(argv, '--reset') ? resetTokenStats(statsPath) : loadTokenStats(statsPath);
+    const report = buildStatsReport(stats);
+    process.stdout.write(hasFlag(argv, '--json') ? JSON.stringify(report, null, 2) + '\n' : formatStatsText(report));
+    return;
+  }
+
   process.stdout.write(
     'SheetPress Office Kernel CLI\n' +
     'Usage:\n' +
@@ -313,7 +327,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     '  sheetpress audit <file|-> [--currency USD --qty qty --price unit_price --tax-rate 10]\n' +
     '  sheetpress render <file|-> [--pack invoice --theme auto --pdf --out-dir ./out]\n' +
     '  sheetpress export <file|-> [--format xlsx|csv|tsv|sheets_values|email_drafts --out-dir ./out]\n' +
-    '  sheetpress style [show|learn <text>|preview|reset]\n'
+    '  sheetpress style [show|learn <text>|preview|reset]\n' +
+    '  sheetpress stats [--json|--reset|--stats-path <path>]\n'
   );
 }
 

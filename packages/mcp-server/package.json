@@ -21,6 +21,7 @@
   "exports": {
     "./local-pdf": "./src/local-pdf.js",
     "./profile-store": "./src/profile-store.js",
+    "./savings-ledger": "./src/savings-ledger.js",
     "./entitlement": "./src/entitlement.js",
     "./server": "./src/server.js"
   },

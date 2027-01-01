@@ -40,6 +40,7 @@ export {
   bigIntSqrt,
   percentileLinearR7,
 } from './decimal.js';
+export { sha256Hex } from './sha256.js';
 export { calcAudit } from './calc.js';
 export {
   THEMES,
@@ -187,7 +188,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
     name: 'sheetpress_calc_audit',
     title: 'Audit Spreadsheet and VAT Math',
     description:
-      'Zero-drift BigInt fixed-point accounting audit (line totals, discounts, exclusive/inclusive VAT, reconciliation, rankings, grades, stddev, IQR outliers, duplicates). Pass dataset_ref to avoid echoing rows, and compact=true to return totals & anomalies only (~99% token savings).',
+      'Zero-drift BigInt fixed-point accounting audit (line totals, discounts, exclusive/inclusive VAT, rounding_residual micro-unit proof, reconciliation, rankings, grades, stddev, IQR outliers, duplicates). Supports direct input_path (stdio --out-dir), 1-call raw_data, or dataset_ref handles; set compact=true to return totals, residuals, and anomalies only (~99% token savings).',
     annotations: Object.freeze({
       title: 'Audit Spreadsheet and VAT Math',
       readOnlyHint: false,
@@ -201,11 +202,24 @@ export const TOOL_DEFINITIONS = Object.freeze([
         rows: {
           type: 'array',
           items: { type: 'object' },
-          description: 'Normalized row objects to audit when dataset_ref is not supplied.',
+          description: 'Normalized row objects to audit when dataset_ref, raw_data, and input_path are omitted.',
         },
         dataset_ref: {
           type: 'string',
           description: 'Reusable handle returned by sheetpress_ingest_normalize.',
+        },
+        input_path: {
+          type: 'string',
+          description: 'Relative filename inside pinned --out-dir / SHEETPRESS_OUT_DIR to audit CSV, TSV, JSON, Markdown, or XLSX directly from disk in 1 call.',
+        },
+        raw_data: {
+          anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'object' } }],
+          description: '1-call stateless pipeline: raw CSV/TSV/Markdown/JSON/base64-XLSX parsed and audited directly.',
+        },
+        raw_format: {
+          type: 'string',
+          enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'],
+          description: 'Format of raw_data or input_path in 1-call audit mode (auto, csv, tsv, json, markdown, or xlsx).',
         },
         compact: {
           type: 'boolean',
@@ -231,7 +245,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
     name: 'sheetpress_render_document',
     title: 'Render Editorial HTML or PDF Document',
     description:
-      'Render publication-grade HTML or PDF documents across 4 editorial themes (classic, modern, futuristic, minimal) and 9 packs at $0 render cost. Supports 1-call stateless pipelines (raw_data + calc_rules) or compact dataset_ref handles.',
+      'Render publication-grade HTML or PDF documents across 4 editorial themes (classic, modern, futuristic, minimal) and 9 packs at $0 render cost. Supports 1-call input_path (stdio --out-dir) or raw_data + calc_rules pipelines, or compact dataset_ref handles.',
     annotations: Object.freeze({
       title: 'Render Editorial HTML or PDF Document',
       readOnlyHint: false,
@@ -259,6 +273,10 @@ export const TOOL_DEFINITIONS = Object.freeze([
           type: 'string',
           description: 'Reusable handle from sheetpress_ingest_normalize or sheetpress_calc_audit.',
         },
+        input_path: {
+          type: 'string',
+          description: 'Relative filename inside pinned --out-dir / SHEETPRESS_OUT_DIR to read CSV, TSV, JSON, Markdown, or XLSX directly from disk in 1 call.',
+        },
         raw_data: {
           anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'object' } }],
           description: '1-call stateless pipeline: raw CSV/TSV/Markdown/JSON/base64-XLSX ingested and rendered without echoing rows.',
@@ -266,7 +284,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         raw_format: {
           type: 'string',
           enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'],
-          description: 'Format of raw_data in 1-call stateless pipeline mode (auto, csv, tsv, json, markdown, or xlsx).',
+          description: 'Format of raw_data or input_path in 1-call stateless pipeline mode (auto, csv, tsv, json, markdown, or xlsx).',
         },
         calc_rules: {
           type: 'object',
@@ -327,7 +345,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
     name: 'sheetpress_export_bundle',
     title: 'Export XLSX, CSV, Sheets Values, and Email Drafts',
     description:
-      'Export to pure-JS OOXML XLSX, BOM CSV/TSV, Google Sheets 2D values, and safe email drafts in 1 call (supports dataset_ref or raw_data + calc_rules to save ~99% context tokens; zero outbound sending).',
+      'Export to pure-JS OOXML XLSX, BOM CSV/TSV, Google Sheets 2D values, and safe email drafts in 1 call (supports direct input_path in stdio --out-dir, dataset_ref, or raw_data + calc_rules to save ~99% context tokens; zero outbound sending).',
     annotations: Object.freeze({
       title: 'Export XLSX, CSV, Sheets Values, and Email Drafts',
       readOnlyHint: false,
@@ -348,6 +366,10 @@ export const TOOL_DEFINITIONS = Object.freeze([
           type: 'string',
           description: 'Reusable handle returned by sheetpress_ingest_normalize or sheetpress_calc_audit.',
         },
+        input_path: {
+          type: 'string',
+          description: 'Relative filename inside pinned --out-dir / SHEETPRESS_OUT_DIR to export CSV, TSV, JSON, Markdown, or XLSX directly from disk in 1 call.',
+        },
         raw_data: {
           anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'object' } }],
           description: '1-call stateless pipeline: raw CSV/TSV/Markdown/JSON/base64-XLSX ingested and exported directly.',
@@ -355,7 +377,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         raw_format: {
           type: 'string',
           enum: ['auto', 'csv', 'tsv', 'json', 'markdown', 'xlsx'],
-          description: 'Format of raw_data in 1-call stateless export mode (auto, csv, tsv, json, markdown, or xlsx).',
+          description: 'Format of raw_data or input_path in 1-call stateless export mode (auto, csv, tsv, json, markdown, or xlsx).',
         },
         calc_rules: {
           type: 'object',

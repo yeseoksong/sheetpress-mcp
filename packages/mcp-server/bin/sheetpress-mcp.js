@@ -13,16 +13,18 @@ const CLI_SUBCOMMANDS = new Set([
   'render',
   'export',
   'style',
+  'stats',
   'help',
   '--help',
   '-h',
 ]);
 
-const SERVER_FLAGS = new Set(['--out-dir', '--profile']);
+const SERVER_FLAGS = new Set(['--out-dir', '--profile', '--stats-path']);
 
 function parseArgs(argv) {
   let outDir = process.env.SHEETPRESS_OUT_DIR || null;
   let profilePath = process.env.SHEETPRESS_PROFILE_PATH || null;
+  let statsPath = process.env.SHEETPRESS_STATS_PATH || null;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out-dir') {
       const val = argv[i + 1];
@@ -38,9 +40,16 @@ function parseArgs(argv) {
       }
       profilePath = val;
       i++;
+    } else if (argv[i] === '--stats-path') {
+      const val = argv[i + 1];
+      if (!val || SERVER_FLAGS.has(val) || val.startsWith('--')) {
+        throw new Error('Missing value for --stats-path');
+      }
+      statsPath = val;
+      i++;
     }
   }
-  return { outDir, profilePath };
+  return { outDir, profilePath, statsPath };
 }
 
 async function entry() {

@@ -2,6 +2,7 @@ import { SheetPressError, TIERS } from './errors.js';
 import { getPack } from './packs/index.js';
 import {
   CURRENCY_DP,
+  MICRO_DP,
   MICRO_SCALE,
   parseMicroDecimal,
   mulRoundMicro,
@@ -72,7 +73,9 @@ function computeLine(row, lineFields, rules, dp, roundingMode, parseOpts, inferr
   }
   const qty = qtyRaw === null ? MICRO_SCALE : parseMicroDecimal(qtyRaw, parseOpts);
   const unitPrice = priceRaw === null ? 0n : parseMicroDecimal(priceRaw, parseOpts);
+  const unitFactor = 10n ** BigInt(6 - dp);
   const gross = mulRoundMicro(qty, unitPrice, dp, roundingMode);
+  const grossMicro = mulRoundMicro(qty, unitPrice, MICRO_DP, roundingMode);
 
   if (!rules.allow_negative_lines && gross < 0n) {
     throw new SheetPressError('E_INVALID_INPUT', {
@@ -83,19 +86,31 @@ function computeLine(row, lineFields, rules, dp, roundingMode, parseOpts, inferr
   const pctRaw = getCellOrNull(row, lineFields.discount_pct, inferredAliasMap?.discount_pct || null, rowNormCache);
   const fixRaw = getCellOrNull(row, lineFields.discount_fixed, inferredAliasMap?.discount_fixed || null, rowNormCache);
   const discPct = pctRaw === null ? 0n : parseMicroDecimal(pctRaw, parseOpts);
-  const discFixed = fixRaw === null ? 0n : roundScaled(parseMicroDecimal(fixRaw, parseOpts), dp, roundingMode);
+  const discFixedMicro = fixRaw === null ? 0n : parseMicroDecimal(fixRaw, parseOpts);
+  const discFixed = fixRaw === null ? 0n : roundScaled(discFixedMicro, dp, roundingMode);
 
   let afterDiscount = gross;
   let totalDiscount = 0n;
+  let afterDiscountMicro = grossMicro;
+  let totalDiscountMicro = 0n;
   if ((rules.discount_order || 'pct_then_fixed') === 'fixed_then_pct') {
     const afterFix = gross - discFixed;
-    const pctAmt = divRoundBigInt(afterFix * discPct, 100n * MICRO_SCALE * (10n ** BigInt(6 - dp)), roundingMode) * (10n ** BigInt(6 - dp));
+    const pctAmt = divRoundBigInt(afterFix * discPct, 100n * MICRO_SCALE * unitFactor, roundingMode) * unitFactor;
     afterDiscount = afterFix - pctAmt;
     totalDiscount = discFixed + pctAmt;
+
+    const afterFixMicro = grossMicro - discFixedMicro;
+    const pctAmtMicro = divRoundBigInt(afterFixMicro * discPct, 100n * MICRO_SCALE, roundingMode);
+    afterDiscountMicro = afterFixMicro - pctAmtMicro;
+    totalDiscountMicro = discFixedMicro + pctAmtMicro;
   } else {
-    const pctAmt = divRoundBigInt(gross * discPct, 100n * MICRO_SCALE * (10n ** BigInt(6 - dp)), roundingMode) * (10n ** BigInt(6 - dp));
+    const pctAmt = divRoundBigInt(gross * discPct, 100n * MICRO_SCALE * unitFactor, roundingMode) * unitFactor;
     afterDiscount = gross - pctAmt - discFixed;
     totalDiscount = pctAmt + discFixed;
+
+    const pctAmtMicro = divRoundBigInt(grossMicro * discPct, 100n * MICRO_SCALE, roundingMode);
+    afterDiscountMicro = grossMicro - pctAmtMicro - discFixedMicro;
+    totalDiscountMicro = pctAmtMicro + discFixedMicro;
   }
 
   const taxCfg = rules.tax || null;
@@ -106,7 +121,9 @@ function computeLine(row, lineFields, rules, dp, roundingMode, parseOpts, inferr
   let net = afterDiscount;
   let tax = 0n;
   let total = afterDiscount;
-  const unitFactor = 10n ** BigInt(6 - dp);
+  let netMicro = afterDiscountMicro;
+  let taxMicro = 0n;
+  let totalMicro = afterDiscountMicro;
 
   if (taxRate > 0n && taxScope === 'per_line') {
     if (taxMode === 'inclusive') {
@@ -114,13 +131,33 @@ function computeLine(row, lineFields, rules, dp, roundingMode, parseOpts, inferr
       net = divRoundBigInt(afterDiscount * 100n * MICRO_SCALE, denom * unitFactor, roundingMode) * unitFactor;
       tax = afterDiscount - net;
       total = afterDiscount;
+
+      netMicro = divRoundBigInt(afterDiscountMicro * 100n * MICRO_SCALE, denom, roundingMode);
+      taxMicro = afterDiscountMicro - netMicro;
+      totalMicro = afterDiscountMicro;
     } else {
       tax = divRoundBigInt(afterDiscount * taxRate, 100n * MICRO_SCALE * unitFactor, roundingMode) * unitFactor;
       total = afterDiscount + tax;
+
+      taxMicro = divRoundBigInt(afterDiscountMicro * taxRate, 100n * MICRO_SCALE, roundingMode);
+      totalMicro = afterDiscountMicro + taxMicro;
     }
   }
 
-  return { gross, discount: totalDiscount, afterDiscount, net, tax, total };
+  return {
+    gross,
+    discount: totalDiscount,
+    afterDiscount,
+    net,
+    tax,
+    total,
+    grossMicro,
+    discountMicro: totalDiscountMicro,
+    afterDiscountMicro,
+    netMicro,
+    taxMicro,
+    totalMicro,
+  };
 }
 
 function isPlainObject(v) {
@@ -373,6 +410,11 @@ export function calcAudit(input = {}) {
   let sumSubtotal = 0n;
   let sumTax = 0n;
   let sumGrand = 0n;
+  let sumGrossMicro = 0n;
+  let sumDiscountMicro = 0n;
+  let sumSubtotalMicro = 0n;
+  let sumTaxMicro = 0n;
+  let sumGrandMicro = 0n;
 
   if (lineFields) {
     for (let i = 0; i < rows.length; i++) {
@@ -384,12 +426,18 @@ export function calcAudit(input = {}) {
       sumSubtotal += calc.net;
       sumTax += calc.tax;
       sumGrand += calc.total;
+      sumGrossMicro += calc.grossMicro;
+      sumDiscountMicro += calc.discountMicro;
+      sumSubtotalMicro += calc.netMicro;
+      sumTaxMicro += calc.taxMicro;
+      sumGrandMicro += calc.totalMicro;
 
       computedRows[i].__calc_gross = formatMicroDecimal(calc.gross, dp);
       computedRows[i].__calc_discount = formatMicroDecimal(calc.discount, dp);
       computedRows[i].__calc_subtotal = formatMicroDecimal(calc.net, dp);
       computedRows[i].__calc_tax = formatMicroDecimal(calc.tax, dp);
       computedRows[i].__calc_total = formatMicroDecimal(calc.total, dp);
+      computedRows[i].__calc_rounding_residual = formatMicroDecimal(calc.total - calc.totalMicro, MICRO_DP);
 
       const repSub = getCellOrNull(rows[i], lineFields.reported_subtotal, inferredAliasMap?.reported_subtotal || null, rowNormCache);
       if (repSub !== null) {
@@ -445,9 +493,17 @@ export function calcAudit(input = {}) {
         sumTax = sumSubtotal - netTotal;
         sumGrand = sumSubtotal;
         sumSubtotal = netTotal;
+
+        const netTotalMicro = divRoundBigInt(sumSubtotalMicro * 100n * MICRO_SCALE, denom, roundingMode);
+        sumTaxMicro = sumSubtotalMicro - netTotalMicro;
+        sumGrandMicro = sumSubtotalMicro;
+        sumSubtotalMicro = netTotalMicro;
       } else {
         sumTax = divRoundBigInt(sumSubtotal * taxRate, 100n * MICRO_SCALE * unitFactor, roundingMode) * unitFactor;
         sumGrand = sumSubtotal + sumTax;
+
+        sumTaxMicro = divRoundBigInt(sumSubtotalMicro * taxRate, 100n * MICRO_SCALE, roundingMode);
+        sumGrandMicro = sumSubtotalMicro + sumTaxMicro;
       }
     }
   }
@@ -621,6 +677,14 @@ export function calcAudit(input = {}) {
       subtotal: formatMicroDecimal(sumSubtotal, dp),
       tax: formatMicroDecimal(sumTax, dp),
       grand_total: formatMicroDecimal(sumGrand, dp),
+    },
+    rounding_residual: {
+      scale_dp: MICRO_DP,
+      gross: formatMicroDecimal(sumGross - sumGrossMicro, MICRO_DP),
+      discount: formatMicroDecimal(sumDiscount - sumDiscountMicro, MICRO_DP),
+      subtotal: formatMicroDecimal(sumSubtotal - sumSubtotalMicro, MICRO_DP),
+      tax: formatMicroDecimal(sumTax - sumTaxMicro, MICRO_DP),
+      grand_total: formatMicroDecimal(sumGrand - sumGrandMicro, MICRO_DP),
     },
     aggregations,
     rankings,

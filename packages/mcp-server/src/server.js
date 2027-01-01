@@ -44,20 +44,24 @@ import {
   resolvePipelineRows,
 } from '@sheetpress/office-kernel';
 import { loadStyleProfile, saveStyleProfile } from './profile-store.js';
+import { recordTokenSavings } from './savings-ledger.js';
 import { renderLocalPdf, writeExclusiveFile } from './local-pdf.js';
 import { resolveLocalEntitlement } from './entitlement.js';
 
 const SERVER_VERSION = '1.0.2';
 const defaultDatasetStore = createDatasetStore();
 
-function okJsonResult(payload) {
-  const { text } = finalizeTokenEconomics(payload);
+function okJsonResult(payload, onFinalized = null) {
+  const finalized = finalizeTokenEconomics(payload);
+  if (typeof onFinalized === 'function') {
+    onFinalized(finalized.payload);
+  }
   return {
-    content: [{ type: 'text', text }],
+    content: [{ type: 'text', text: finalized.text }],
   };
 }
 
-function readLocalInputFile(outDir, relPath, maxBytes = 262144) {
+function readLocalInputFile(outDir, relPath, maxBytes = 262144, { forceBinary = false } = {}) {
   if (!outDir) {
     throw new SheetPressError('E_OUT_DIR_REQUIRED', {
       error: 'Reading input_path requires an operator-pinned directory via --out-dir or SHEETPRESS_OUT_DIR.',
@@ -153,11 +157,36 @@ function readLocalInputFile(outDir, relPath, maxBytes = 262144) {
       try { fs.closeSync(fd); } catch {}
     }
   }
-  const isXlsx = /\.xlsx$/i.test(realFile);
+  const isXlsx = forceBinary || /\.xlsx$/i.test(realFile);
   return {
     isXlsx,
     data: isXlsx ? new Uint8Array(buf) : buf.toString('utf8'),
   };
+}
+
+function materializeLocalInputArgs(rawArgs, outDir, ent, { allowRowKey = false } = {}) {
+  if (rawArgs.input_path === undefined || rawArgs.input_path === null || rawArgs.input_path === '') {
+    return rawArgs;
+  }
+  const hasOtherSource =
+    Boolean(rawArgs.dataset_ref) ||
+    (rawArgs.raw_data !== undefined && rawArgs.raw_data !== null) ||
+    Array.isArray(rawArgs.rows) ||
+    (allowRowKey && rawArgs.row !== undefined && rawArgs.row !== null);
+  if (hasOtherSource) {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: 'Specify only one input source (input_path, dataset_ref, raw_data, rows, or row).',
+    });
+  }
+  const rawFmt = String(rawArgs.raw_format || '').toLowerCase();
+  const loaded = readLocalInputFile(outDir, rawArgs.input_path, ent.max_bytes, {
+    forceBinary: rawFmt === 'xlsx',
+  });
+  const next = { ...rawArgs };
+  delete next.input_path;
+  next.raw_data = loaded.data;
+  next.raw_format = loaded.isXlsx && (!rawFmt || rawFmt === 'auto') ? 'xlsx' : (rawArgs.raw_format || 'auto');
+  return next;
 }
 
 function enrichLimitError(err, ent) {
@@ -176,24 +205,33 @@ function enrichLimitError(err, ent) {
 }
 
 const LOCAL_TOOL_HANDLERS = Object.freeze({
-  async sheetpress_list_packs(rawArgs, { ent }) {
+  async sheetpress_list_packs(rawArgs, { ent, onFinalized }) {
     const packs = listPacks(rawArgs);
     return okJsonResult({
       ok: true,
       count: packs.length,
       packs,
       token_economics: estimateTokenEconomics({ rowCount: 0, docCount: 0, plan: ent.plan }),
-    });
+    }, onFinalized);
   },
 
-  async sheetpress_ingest_normalize(rawArgs, { outDir, datasetStore, nowMs, ent }) {
+  async sheetpress_ingest_normalize(rawArgs, { outDir, datasetStore, nowMs, ent, onFinalized }) {
     let data = rawArgs.data;
     let format = rawArgs.format || 'auto';
-    if (rawArgs.input_path !== undefined && rawArgs.input_path !== null && rawArgs.input_path !== '') {
-      const loaded = readLocalInputFile(outDir, rawArgs.input_path, ent.max_bytes);
+    const hasInputPath = rawArgs.input_path !== undefined && rawArgs.input_path !== null && rawArgs.input_path !== '';
+    const hasData = rawArgs.data !== undefined && rawArgs.data !== null;
+    if (hasInputPath && hasData) {
+      throw new SheetPressError('E_INVALID_INPUT', {
+        error: 'Specify only one input source (input_path or data).',
+      });
+    }
+    if (hasInputPath) {
+      const loaded = readLocalInputFile(outDir, rawArgs.input_path, ent.max_bytes, {
+        forceBinary: String(format).toLowerCase() === 'xlsx',
+      });
       data = loaded.data;
       if (loaded.isXlsx && format === 'auto') format = 'xlsx';
-    } else if (data === undefined || data === null) {
+    } else if (!hasData) {
       throw new SheetPressError('E_INVALID_INPUT', {
         error: 'Provide data or input_path.',
       });
@@ -211,11 +249,12 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         headers: res.headers,
         detected_pack: res.detected_pack,
         mapping: res.mapping,
+        input_sha256: res.input_sha256 || null,
       },
       nowMs
     );
     if (rawArgs.compact) {
-      return okJsonResult(summarizeIngestCompact(res, datasetRef, ent.plan));
+      return okJsonResult(summarizeIngestCompact(res, datasetRef, ent.plan), onFinalized);
     }
     return okJsonResult({
       ...res,
@@ -225,12 +264,13 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         deliveredInline: true,
         plan: ent.plan,
       }),
-    });
+    }, onFinalized);
   },
 
-  async sheetpress_calc_audit(rawArgs, { datasetStore, nowMs, ent }) {
+  async sheetpress_calc_audit(rawArgs, { outDir, datasetStore, nowMs, ent, onFinalized }) {
+    const effectiveArgs = materializeLocalInputArgs(rawArgs, outDir, ent);
     const resolved = resolvePipelineRows({
-      rawArgs,
+      rawArgs: effectiveArgs,
       ent,
       datasetStore,
       nowMs,
@@ -238,9 +278,9 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
     });
     const res = calcAudit({
       rows: resolved.rows,
-      pack_id: rawArgs.pack_id || resolved.detected_pack || undefined,
-      mapping: rawArgs.mapping || (Object.keys(resolved.mapping).length > 0 ? resolved.mapping : undefined),
-      rules: rawArgs.rules,
+      pack_id: effectiveArgs.pack_id || resolved.detected_pack || undefined,
+      mapping: effectiveArgs.mapping || (Object.keys(resolved.mapping).length > 0 ? resolved.mapping : undefined),
+      rules: effectiveArgs.rules,
       max_rows: ent.row_limit,
     });
     const mergedHeaders = Array.isArray(resolved.headers) ? [...resolved.headers] : [];
@@ -257,30 +297,33 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       {
         rows: res.computed_rows,
         headers: mergedHeaders,
-        detected_pack: rawArgs.pack_id || resolved.detected_pack,
-        mapping: rawArgs.mapping || resolved.mapping,
+        detected_pack: effectiveArgs.pack_id || resolved.detected_pack,
+        mapping: effectiveArgs.mapping || resolved.mapping,
+        input_sha256: resolved.input_sha256 || null,
         audit_summary: {
           currency: res.currency,
           totals: res.totals || null,
+          rounding_residual: res.rounding_residual || null,
           aggregations: res.aggregations || null,
           summary: res.summary || null,
         },
       },
       nowMs
     );
-    if (rawArgs.compact) {
-      return okJsonResult(summarizeAuditCompact(res, datasetRef, ent.plan));
+    if (effectiveArgs.compact) {
+      return okJsonResult(summarizeAuditCompact(res, datasetRef, ent.plan, resolved.input_sha256), onFinalized);
     }
     return okJsonResult({
       ...res,
       dataset_ref: datasetRef,
+      ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
       token_economics: estimateTokenEconomics({
         rowCount: res.summary?.row_count ?? res.computed_rows?.length ?? 0,
         rawRowsTokensAvoided: resolved.rawRowsTokensAvoided,
         deliveredInline: true,
         plan: ent.plan,
       }),
-    });
+    }, onFinalized);
   },
 
   async sheetpress_style_profile(rawArgs, { profilePath }) {
@@ -327,19 +370,20 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
     throw new SheetPressError('E_INVALID_INPUT', { error: `Unknown style_profile action: ${action}` });
   },
 
-  async sheetpress_render_document(rawArgs, { outDir, profilePath, datasetStore, nowMs, ent, ctx }) {
+  async sheetpress_render_document(rawArgs, { outDir, profilePath, datasetStore, nowMs, ent, ctx, onFinalized }) {
     const format = rawArgs.format || 'html';
     const writeToDisk = Boolean(rawArgs.write_to_disk);
     if (writeToDisk && !outDir) {
       throw new SheetPressError('E_OUT_DIR_REQUIRED');
     }
+    const effectiveArgs = materializeLocalInputArgs(rawArgs, outDir, ent, { allowRowKey: true });
     const hasPipelineInput =
-      Boolean(rawArgs.dataset_ref) ||
-      (rawArgs.raw_data !== undefined && rawArgs.raw_data !== null) ||
-      Array.isArray(rawArgs.rows);
+      Boolean(effectiveArgs.dataset_ref) ||
+      (effectiveArgs.raw_data !== undefined && effectiveArgs.raw_data !== null) ||
+      Array.isArray(effectiveArgs.rows);
     const resolved = hasPipelineInput
-      ? resolvePipelineRows({ rawArgs, ent, datasetStore, nowMs })
-      : { rows: undefined, detected_pack: rawArgs.pack_id || null, audit_summary: null, rawRowsTokensAvoided: 0 };
+      ? resolvePipelineRows({ rawArgs: effectiveArgs, ent, datasetStore, nowMs })
+      : { rows: undefined, detected_pack: effectiveArgs.pack_id || null, audit_summary: null, rawRowsTokensAvoided: 0, input_sha256: null };
 
     const targetRows = resolved.rows;
     if (Array.isArray(targetRows) && targetRows.length > ent.row_limit) {
@@ -348,7 +392,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       });
     }
     const payloadBytes = new TextEncoder().encode(
-      JSON.stringify(targetRows || rawArgs.row || rawArgs.brief || {})
+      JSON.stringify(targetRows || effectiveArgs.row || effectiveArgs.brief || {})
     ).byteLength;
     if (payloadBytes > ent.max_bytes) {
       throw new SheetPressError('E_PAYLOAD_TOO_LARGE', {
@@ -356,18 +400,19 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       });
     }
 
-    if (rawArgs.preview_themes) {
+    if (effectiveArgs.preview_themes) {
       const matrix = renderThemePreviewMatrix({
-        pack_id: rawArgs.pack_id || resolved.detected_pack || 'invoice',
-        row: rawArgs.row || (Array.isArray(targetRows) ? targetRows[0] : undefined),
-        brief: rawArgs.brief,
-        options: rawArgs.options,
+        pack_id: effectiveArgs.pack_id || resolved.detected_pack || 'invoice',
+        row: effectiveArgs.row || (Array.isArray(targetRows) ? targetRows[0] : undefined),
+        brief: effectiveArgs.brief,
+        options: effectiveArgs.options,
       });
       const matrixHtmlBytes = utf8ByteLength(matrix.html);
       if (writeToDisk) {
-        const outPath = writeExclusiveFile(outDir, rawArgs.filename || 'theme-preview.html', '.html', matrix.html);
+        const outPath = writeExclusiveFile(outDir, effectiveArgs.filename || 'theme-preview.html', '.html', matrix.html);
         return okJsonResult({
           ok: true,
+          ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
           format: 'html_file',
           output_path: outPath,
           themes: matrix.themes,
@@ -379,10 +424,11 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
             deliveredInline: false,
             plan: ent.plan,
           }),
-        });
+        }, onFinalized);
       }
       return okJsonResult({
         ...matrix,
+        ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
         token_economics: estimateTokenEconomics({
           rowCount: 1,
           docCount: 3,
@@ -390,24 +436,25 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
           deliveredInline: true,
           plan: ent.plan,
         }),
-      });
+      }, onFinalized);
     }
 
-    const storedProfile = rawArgs.style_profile || loadStyleProfile(profilePath);
+    const storedProfile = effectiveArgs.style_profile || loadStyleProfile(profilePath);
     const renderArgs = {
-      ...rawArgs,
-      pack_id: rawArgs.pack_id || resolved.detected_pack || undefined,
+      ...effectiveArgs,
+      pack_id: effectiveArgs.pack_id || resolved.detected_pack || undefined,
       ...(Array.isArray(targetRows) ? { rows: targetRows } : {}),
       style_profile: storedProfile,
-      reinforce: rawArgs.reinforce !== false,
+      reinforce: effectiveArgs.reinforce !== false,
       options: {
-        ...(rawArgs.options || {}),
+        ...(effectiveArgs.options || {}),
         plan: ent.plan,
         branding_removed: ent.branding_removed,
-        headless_csp: format === 'pdf_base64' ? true : Boolean(rawArgs.options?.headless_csp),
+        headless_csp: format === 'pdf_base64' ? true : Boolean(effectiveArgs.options?.headless_csp),
       },
     };
     delete renderArgs.dataset_ref;
+    delete renderArgs.input_path;
     delete renderArgs.raw_data;
     delete renderArgs.raw_format;
     delete renderArgs.calc_rules;
@@ -420,7 +467,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
     );
     const rowCount = Array.isArray(targetRows) ? targetRows.length : 1;
 
-    if (rendered.updated_profile && !rawArgs.style_profile) {
+    if (rendered.updated_profile && !effectiveArgs.style_profile) {
       saveStyleProfile(rendered.updated_profile, profilePath);
     }
 
@@ -429,8 +476,8 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       let totalPdfBytes = 0;
       for (let i = 0; i < rendered.documents.length; i++) {
         const doc = rendered.documents[i];
-        const fname = rendered.documents.length === 1 && rawArgs.filename
-          ? rawArgs.filename
+        const fname = rendered.documents.length === 1 && effectiveArgs.filename
+          ? effectiveArgs.filename
           : doc.suggested_filename;
         const out = await renderLocalPdf({
           html: doc.html,
@@ -440,12 +487,12 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         });
         totalPdfBytes += Number(out.bytes) || 0;
         const item = { ...out, template_id: doc.template_id, theme: doc.theme, has_cjk: doc.has_cjk };
-        if (writeToDisk && rawArgs.compact) {
+        if (writeToDisk && effectiveArgs.compact) {
           delete item.pdf_base64;
         }
         pdfResults.push(item);
       }
-      const isOffContextPdf = writeToDisk && Boolean(rawArgs.compact);
+      const isOffContextPdf = writeToDisk && Boolean(effectiveArgs.compact);
       const pdfTokenEconomics = estimateTokenEconomics({
         rowCount,
         docCount: rendered.documents.length,
@@ -457,7 +504,8 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       });
       const pdfPayload = {
         ok: true,
-        ...(rawArgs.compact ? { compact: true, document_count: pdfResults.length } : {}),
+        ...(effectiveArgs.compact ? { compact: true, document_count: pdfResults.length } : {}),
+        ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
         format: 'pdf_results',
         results: pdfResults,
         warnings: rendered.warnings,
@@ -467,7 +515,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         token_economics: pdfTokenEconomics,
       };
       const finalized = finalizeTokenEconomics(pdfPayload);
-      if (rawArgs.compact) {
+      if (effectiveArgs.compact) {
         const maxInlineBytes = COMPACT_INLINE_MAX_BYTES['local'];
         if (finalized.bytes > maxInlineBytes) {
           throw new SheetPressError('E_OUTPUT_TOO_LARGE', {
@@ -476,13 +524,14 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
           });
         }
       }
+      if (typeof onFinalized === 'function') onFinalized(finalized.payload);
       return { content: [{ type: 'text', text: finalized.text }] };
     }
 
     if (writeToDisk) {
       const written = rendered.documents.map((doc) => {
-        const fname = rendered.documents.length === 1 && rawArgs.filename
-          ? rawArgs.filename
+        const fname = rendered.documents.length === 1 && effectiveArgs.filename
+          ? effectiveArgs.filename
           : doc.suggested_filename.replace(/\.pdf$/i, '.html');
         return {
           output_path: writeExclusiveFile(outDir, fname, '.html', doc.html),
@@ -492,7 +541,8 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       });
       return okJsonResult({
         ok: true,
-        ...(rawArgs.compact ? { compact: true, document_count: written.length } : {}),
+        ...(effectiveArgs.compact ? { compact: true, document_count: written.length } : {}),
+        ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
         format: 'html_files',
         files: written,
         warnings: rendered.warnings,
@@ -505,7 +555,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
           deliveredInline: false,
           plan: ent.plan,
         }),
-      });
+      }, onFinalized);
     }
 
     const inlineTokenEconomics = estimateTokenEconomics({
@@ -516,30 +566,34 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       plan: ent.plan,
     });
 
-    if (rawArgs.compact) {
+    if (effectiveArgs.compact) {
       return okJsonResult(
         summarizeRenderCompact(rendered, {
           auditSummary: resolved.audit_summary,
           tokenEconomics: inlineTokenEconomics,
+          inputSha256: resolved.input_sha256,
           maxInlineBytes: COMPACT_INLINE_MAX_BYTES['local'],
-        })
+        }),
+        onFinalized
       );
     }
 
     return okJsonResult({
       ...rendered,
+      ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
       ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
       token_economics: inlineTokenEconomics,
-    });
+    }, onFinalized);
   },
 
-  async sheetpress_export_bundle(rawArgs, { outDir, datasetStore, nowMs, ent }) {
+  async sheetpress_export_bundle(rawArgs, { outDir, datasetStore, nowMs, ent, onFinalized }) {
     const writeToDisk = Boolean(rawArgs.write_to_disk);
     if (writeToDisk && !outDir) {
       throw new SheetPressError('E_OUT_DIR_REQUIRED');
     }
+    const effectiveArgs = materializeLocalInputArgs(rawArgs, outDir, ent);
     const resolved = resolvePipelineRows({
-      rawArgs,
+      rawArgs: effectiveArgs,
       ent,
       datasetStore,
       nowMs,
@@ -547,19 +601,19 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
     });
     const bundle = exportBundle({
       rows: resolved.rows,
-      headers: rawArgs.headers || resolved.headers,
-      pack_id: rawArgs.pack_id || resolved.detected_pack || undefined,
-      targets: rawArgs.targets,
-      sheet_name: rawArgs.sheet_name,
-      csv_bom: rawArgs.csv_bom,
-      email_options: rawArgs.email_options,
+      headers: effectiveArgs.headers || resolved.headers,
+      pack_id: effectiveArgs.pack_id || resolved.detected_pack || undefined,
+      targets: effectiveArgs.targets,
+      sheet_name: effectiveArgs.sheet_name,
+      csv_bom: effectiveArgs.csv_bom,
+      email_options: effectiveArgs.email_options,
       max_rows: ent.row_limit,
     });
     const { writtenBytes, textBytes, omittedInlineBytes } = bundleArtifactBytes(bundle);
     const xlsxBuf = bundle.xlsx_base64 ? Buffer.from(bundle.xlsx_base64, 'base64') : null;
 
     if (writeToDisk) {
-      const base = rawArgs.filename || rawArgs.sheet_name || rawArgs.pack_id || resolved.detected_pack || 'export';
+      const base = effectiveArgs.filename || effectiveArgs.sheet_name || effectiveArgs.pack_id || resolved.detected_pack || 'export';
       const written = {};
       if (xlsxBuf) {
         written.xlsx = writeExclusiveFile(outDir, base, '.xlsx', xlsxBuf);
@@ -572,6 +626,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       }
       return okJsonResult({
         ok: true,
+        ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
         written,
         row_count: bundle.row_count,
         headers: bundle.headers,
@@ -583,10 +638,11 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
           deliveredInline: false,
           plan: ent.plan,
         }),
-      });
+      }, onFinalized);
     }
     const inlineExportPayload = {
       ...bundle,
+      ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
       ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
       token_economics: estimateTokenEconomics({
         rowCount: bundle.row_count || resolved.rows.length,
@@ -598,7 +654,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       }),
     };
     const finalizedExport = finalizeTokenEconomics(inlineExportPayload);
-    if (rawArgs.compact) {
+    if (effectiveArgs.compact) {
       const maxInlineBytes = COMPACT_INLINE_MAX_BYTES['local'];
       if (finalizedExport.bytes > maxInlineBytes) {
         throw new SheetPressError('E_OUTPUT_TOO_LARGE', {
@@ -608,6 +664,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         });
       }
     }
+    if (typeof onFinalized === 'function') onFinalized(finalizedExport.payload);
     return { content: [{ type: 'text', text: finalizedExport.text }] };
   },
 });
@@ -615,9 +672,25 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
 export async function dispatchLocalTool(name, rawArgs = {}, ctx = {}) {
   const outDir = ctx.outDir || null;
   const profilePath = ctx.profilePath || null;
+  const statsPath = ctx.statsPath || null;
+  const shouldRecordStats = ctx.recordStats === true || (typeof statsPath === 'string' && statsPath.length > 0);
   const datasetStore = ctx.datasetStore || defaultDatasetStore;
   const nowMs = ctx.nowMs ?? Date.now();
   const ent = ctx.entitlement || await resolveLocalEntitlement();
+  const onFinalized = shouldRecordStats
+    ? (finalPayload) => {
+        if (finalPayload?.token_economics) {
+          recordTokenSavings(
+            {
+              toolName: name,
+              tokenEconomics: finalPayload.token_economics,
+              nowIso: new Date(nowMs).toISOString(),
+            },
+            statsPath || undefined
+          );
+        }
+      }
+    : null;
 
   try {
     if (!Object.hasOwn(LOCAL_TOOL_HANDLERS, name)) {
@@ -630,13 +703,14 @@ export async function dispatchLocalTool(name, rawArgs = {}, ctx = {}) {
       nowMs,
       ent,
       ctx,
+      onFinalized,
     });
   } catch (err) {
     return toMcpErrorResult(enrichLimitError(err, ent));
   }
 }
 
-export function createSheetPressMcpServer({ outDir = null, profilePath = null } = {}) {
+export function createSheetPressMcpServer({ outDir = null, profilePath = null, statsPath = null } = {}) {
   const sessionStore = createDatasetStore();
   const server = new Server(
     { name: 'sheetpress-mcp', version: SERVER_VERSION },
@@ -651,6 +725,8 @@ export function createSheetPressMcpServer({ outDir = null, profilePath = null } 
     return dispatchLocalTool(request.params.name, request.params.arguments || {}, {
       outDir,
       profilePath,
+      statsPath,
+      recordStats: true,
       datasetStore: sessionStore,
     });
   });

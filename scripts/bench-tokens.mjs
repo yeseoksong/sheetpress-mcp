@@ -208,10 +208,16 @@ async function runSingleBatch(outDir, { rows, ent, tag }) {
   const reductionPct = Number(((1 - threeStepBytes / htmlBytes) * 100).toFixed(2));
   assert.equal(replyExactMatch, true, `reply_bytes self-consistency failed for ${rows} rows`);
   assert.equal(promoPresent, false, `promo fields must be omitted on normal ${rows}-row calls`);
+  assert.match(String(ing.input_sha256 || ''), /^[0-9a-f]{64}$/, `missing input_sha256 on ingest for ${rows} rows`);
+  assert.equal(audit.input_sha256, ing.input_sha256, `input_sha256 mismatch on audit for ${rows} rows`);
+  assert.equal(rendered.input_sha256, ing.input_sha256, `input_sha256 mismatch on render for ${rows} rows`);
+  assert.equal(exported.input_sha256, ing.input_sha256, `input_sha256 mismatch on export for ${rows} rows`);
+  assert.equal(audit.rounding_residual?.scale_dp, 6, `missing rounding_residual.scale_dp for ${rows} rows`);
 
   return {
     rows,
     plan_scope: ent.plan === 'free' ? 'free_single_batch' : 'personal_single_batch',
+    input_sha256: ing.input_sha256,
     html_bytes: htmlBytes,
     html_est_tokens: Math.round(htmlBytes / 4),
     mcp_3step_bytes: threeStepBytes,
@@ -223,7 +229,62 @@ async function runSingleBatch(outDir, { rows, ent, tag }) {
     reply_bytes_exact_match: replyExactMatch,
     promo_fields_present: promoPresent,
     bigint_totals: audit.totals,
+    rounding_residual: audit.rounding_residual,
     js_float_control: jsFloat,
+  };
+}
+
+async function runOneCallInputPath(outDir, { rows, ent, refBatch }) {
+  const csvName = `bench_run_${rows}.csv`;
+  const t0 = performance.now();
+  const renderRes = await dispatchLocalTool(
+    'sheetpress_render_document',
+    {
+      input_path: csvName,
+      pack_id: 'invoice',
+      calc_rules: {
+        currency: 'USD',
+        line_fields: { qty: 'qty', unit_price: 'unit_price', discount_pct: 'discount_pct' },
+        tax: { rate_pct: 8.25, mode: 'exclusive' },
+      },
+      mode: 'combined_pdf',
+      theme: 'modern',
+      format: 'html',
+      write_to_disk: true,
+      compact: true,
+      filename: `bench_onecall_${rows}_html`,
+    },
+    { outDir, datasetStore: createDatasetStore(), entitlement: ent }
+  );
+  assert.ok(!renderRes.isError, `1-call input_path render failed for ${rows} rows`);
+  const renderText = renderRes.content[0].text;
+  const rendered = JSON.parse(renderText);
+  const elapsedMs = Number((performance.now() - t0).toFixed(1));
+  const htmlBytes = fs.statSync(rendered.files[0].output_path).size;
+  const replyBytes = Buffer.byteLength(renderText, 'utf8');
+  const replyExactMatch =
+    rendered.token_economics?.reply_bytes === replyBytes &&
+    rendered.token_economics?.artifact_bytes === htmlBytes;
+  const promoPresent = hasPromoFields(rendered.token_economics) || PROMO_TEXT_RE.test(renderText);
+  const reductionPct = Number(((1 - replyBytes / htmlBytes) * 100).toFixed(2));
+
+  assert.equal(replyExactMatch, true, `1-call reply_bytes mismatch for ${rows} rows`);
+  assert.equal(promoPresent, false, `1-call promo fields must be omitted for ${rows} rows`);
+  assert.equal(rendered.input_sha256, refBatch.input_sha256, `1-call input_sha256 mismatch for ${rows} rows`);
+  assert.deepEqual(rendered.audit_summary?.totals, refBatch.bigint_totals, `1-call totals mismatch for ${rows} rows`);
+  assert.deepEqual(rendered.audit_summary?.rounding_residual, refBatch.rounding_residual, `1-call rounding_residual mismatch for ${rows} rows`);
+  assert.ok(reductionPct >= 99.7, `expected 1-call reduction >= 99.7%, got ${reductionPct}%`);
+
+  return {
+    rows,
+    html_bytes: htmlBytes,
+    mcp_1call_bytes: replyBytes,
+    mcp_1call_est_tokens: Math.round(replyBytes / 4),
+    context_reduction_pct: reductionPct,
+    warm_ms_excl_pdf: elapsedMs,
+    input_sha256_match: rendered.input_sha256 === refBatch.input_sha256,
+    reply_bytes_exact_match: replyExactMatch,
+    promo_fields_present: promoPresent,
   };
 }
 
@@ -236,6 +297,7 @@ export async function runBenchmark() {
     const b50 = await runSingleBatch(tmpDir, { rows: 50, ent: FREE_ENT, tag: 'run' });
     const b100 = await runSingleBatch(tmpDir, { rows: 100, ent: PERSONAL_ENT, tag: 'run' });
     const b500 = await runSingleBatch(tmpDir, { rows: 500, ent: PERSONAL_ENT, tag: 'run' });
+    const oneCall50 = await runOneCallInputPath(tmpDir, { rows: 50, ent: FREE_ENT, refBatch: b50 });
 
     // Classic 3-line half-cent IEEE-754 drift verification
     const halfCentAudit = calcAudit({
@@ -267,6 +329,7 @@ export async function runBenchmark() {
       node_version: process.version,
       token_baseline: '~4 UTF-8 bytes/token (excludes local Chromium PDF render time)',
       batches: [b50, b100, b500],
+      one_call_input_path_50: oneCall50,
       float_drift: {
         half_cent_3line: {
           bigint_total: halfCentAudit.totals.grand_total,
@@ -306,7 +369,10 @@ function formatTable(report) {
       `${String(b.context_reduction_pct.toFixed(2)).padStart(8)}% | ${String(b.warm_ms_incl_xlsx_excl_pdf).padStart(6)} ms`
     );
   }
+  const oc = report.one_call_input_path_50;
   lines.push(
+    '',
+    `1-Call input_path + calc_rules (${oc.rows} rows, Free): ${oc.mcp_1call_bytes} B (~${oc.mcp_1call_est_tokens}t) vs ${oc.html_bytes} B HTML -> ${oc.context_reduction_pct.toFixed(2)}% saved (${oc.warm_ms_excl_pdf} ms, sha256_match=${oc.input_sha256_match})`,
     '',
     'Same-Order IEEE-754 Float vs. BigInt Micro-Unit Control:',
     `- Half-cent 3 lines (1.005 + 35.855 + 10.075): BigInt $${report.float_drift.half_cent_3line.bigint_total} vs JS float $${report.float_drift.half_cent_3line.js_float_total} (drift ${report.float_drift.half_cent_3line.drift_usd})`,

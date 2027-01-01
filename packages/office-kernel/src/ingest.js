@@ -2,6 +2,7 @@ import { SheetPressError, TIERS } from './errors.js';
 import { getPack, getAutoDetectPacks } from './packs/index.js';
 import { parseDelimited, parseMarkdownTable, stripBom } from './csv.js';
 import { readXlsxFirstSheet } from './ooxml.js';
+import { sha256Hex } from './sha256.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STRICT_SIGNED_NUMERIC_RE = /^-?\d+(?:\.\d+)?$/;
@@ -207,25 +208,36 @@ export function ingestNormalize(input = {}) {
     : String(input.format).toLowerCase();
 
   let parsed;
+  let inputSha256;
   if (fmt === 'xlsx') {
     let bytes = input.data;
     if (typeof bytes === 'string') {
-      const bin = atob(bytes);
-      const arr = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      bytes = arr;
+      try {
+        const bin = atob(bytes);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        bytes = arr;
+      } catch {
+        throw new SheetPressError('E_INVALID_INPUT', { error: 'Invalid base64 XLSX input.' });
+      }
     }
+    inputSha256 = sha256Hex(bytes);
     parsed = readXlsxFirstSheet(bytes, { sheetName: input.sheet_name });
-  } else if (fmt === 'json') {
-    parsed = normalizeJsonInput(input.data);
-  } else if (fmt === 'markdown') {
-    parsed = parseMarkdownTable(String(input.data ?? ''));
-  } else if (fmt === 'tsv') {
-    parsed = parseDelimited(String(input.data ?? ''), '\t');
-  } else if (fmt === 'csv') {
-    parsed = parseDelimited(String(input.data ?? ''), ',');
   } else {
-    throw new SheetPressError('E_INVALID_INPUT', { error: `Unsupported format: ${fmt}` });
+    inputSha256 = input.data instanceof Uint8Array || typeof input.data === 'string'
+      ? sha256Hex(input.data)
+      : sha256Hex(JSON.stringify(input.data ?? ''));
+    if (fmt === 'json') {
+      parsed = normalizeJsonInput(input.data);
+    } else if (fmt === 'markdown') {
+      parsed = parseMarkdownTable(String(input.data ?? ''));
+    } else if (fmt === 'tsv') {
+      parsed = parseDelimited(String(input.data ?? ''), '\t');
+    } else if (fmt === 'csv') {
+      parsed = parseDelimited(String(input.data ?? ''), ',');
+    } else {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `Unsupported format: ${fmt}` });
+    }
   }
 
   if (parsed.rows.length > maxRows) {
@@ -343,6 +355,7 @@ export function ingestNormalize(input = {}) {
   return {
     ok: true,
     format: fmt,
+    input_sha256: inputSha256,
     detected_pack: chosenPackId,
     confidence: input.pack_id ? 1.0 : detected.confidence,
     mapping: detected.mapping,

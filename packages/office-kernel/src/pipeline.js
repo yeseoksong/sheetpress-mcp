@@ -83,6 +83,7 @@ export function createDatasetStore({ maxEntries = DEFAULT_MAX_DATASETS, ttlMs = 
         detected_pack: payload?.detected_pack || null,
         mapping: payload?.mapping || {},
         audit_summary: payload?.audit_summary || null,
+        input_sha256: payload?.input_sha256 || null,
         createdAt: nowMs,
       });
       return id;
@@ -336,6 +337,7 @@ export function summarizeIngestCompact(ingestRes, datasetRef, plan = 'free') {
     ok: true,
     compact: true,
     dataset_ref: datasetRef,
+    ...(ingestRes?.input_sha256 ? { input_sha256: ingestRes.input_sha256 } : {}),
     format: ingestRes?.format,
     detected_pack: ingestRes?.detected_pack,
     confidence: ingestRes?.confidence,
@@ -353,16 +355,18 @@ export function summarizeIngestCompact(ingestRes, datasetRef, plan = 'free') {
   };
 }
 
-export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free') {
+export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free', inputSha256 = null) {
   const rows = auditRes?.computed_rows || [];
   const omittedBytes = utf8ByteLength(rows);
   return {
     ok: true,
     compact: true,
     dataset_ref: datasetRef,
+    ...(inputSha256 ? { input_sha256: inputSha256 } : {}),
     currency: auditRes?.currency,
     row_count: auditRes?.summary?.row_count ?? rows.length,
     totals: auditRes?.totals || null,
+    rounding_residual: auditRes?.rounding_residual || null,
     aggregations: auditRes?.aggregations || null,
     rankings: (auditRes?.rankings || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
     discrepancies: (auditRes?.discrepancies || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
@@ -379,7 +383,7 @@ export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free') {
 
 export function summarizeRenderCompact(
   rendered,
-  { auditSummary = null, tokenEconomics = null, maxInlineBytes = 65536 } = {}
+  { auditSummary = null, tokenEconomics = null, inputSha256 = null, maxInlineBytes = 65536 } = {}
 ) {
   const docs = Array.isArray(rendered?.documents)
     ? rendered.documents.map((d) => ({
@@ -393,6 +397,7 @@ export function summarizeRenderCompact(
   const payload = {
     ok: true,
     compact: true,
+    ...(inputSha256 ? { input_sha256: inputSha256 } : {}),
     pack_id: rendered?.pack_id || null,
     mode: rendered?.mode || 'per_row',
     document_count: docs.length,
@@ -431,6 +436,7 @@ export function resolvePipelineRows({
   let mapping = rawArgs.mapping || undefined;
   let auditSummary = null;
   let rawRowsTokensAvoided = 0;
+  let inputSha256 = null;
 
   if (preloadedDataset) {
     rows = Array.isArray(preloadedDataset.rows) ? preloadedDataset.rows : [];
@@ -442,6 +448,7 @@ export function resolvePipelineRows({
       mapping = preloadedDataset.mapping;
     }
     if (preloadedDataset.audit_summary) auditSummary = preloadedDataset.audit_summary;
+    if (preloadedDataset.input_sha256) inputSha256 = preloadedDataset.input_sha256;
     rawRowsTokensAvoided = estimateRowTokens(rows);
   } else if (rawArgs.dataset_ref !== undefined && rawArgs.dataset_ref !== null && rawArgs.dataset_ref !== '') {
     if (!datasetStore) {
@@ -455,6 +462,7 @@ export function resolvePipelineRows({
     if (!detectedPack && stored.detected_pack) detectedPack = stored.detected_pack;
     if (!mapping && stored.mapping && Object.keys(stored.mapping).length > 0) mapping = stored.mapping;
     if (stored.audit_summary) auditSummary = stored.audit_summary;
+    if (stored.input_sha256) inputSha256 = stored.input_sha256;
     rawRowsTokensAvoided = estimateRowTokens(rows);
   } else if (rawArgs.raw_data !== undefined && rawArgs.raw_data !== null) {
     const ing = ingestNormalize({
@@ -468,6 +476,7 @@ export function resolvePipelineRows({
     if (!headers) headers = ing.headers;
     if (!detectedPack) detectedPack = ing.detected_pack;
     if (!mapping) mapping = ing.mapping;
+    if (ing.input_sha256) inputSha256 = ing.input_sha256;
     rawRowsTokensAvoided = estimateRowTokens(rows);
   } else if (Array.isArray(rawArgs.rows)) {
     rows = rawArgs.rows;
@@ -500,6 +509,7 @@ export function resolvePipelineRows({
     auditSummary = {
       currency: audit.currency,
       totals: audit.totals || null,
+      rounding_residual: audit.rounding_residual || null,
       aggregations: audit.aggregations || null,
       summary: audit.summary || null,
     };
@@ -513,6 +523,7 @@ export function resolvePipelineRows({
     mapping: mapping || {},
     audit_summary: auditSummary,
     rawRowsTokensAvoided,
+    input_sha256: inputSha256 || null,
   };
 }
 
