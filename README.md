@@ -5,7 +5,7 @@
 [![yeseoksong/sheetpress-mcp MCP server](https://glama.ai/mcp/servers/yeseoksong/sheetpress-mcp/badges/score.svg)](https://glama.ai/mcp/servers/yeseoksong/sheetpress-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**SheetPress Office Kernel (`@sheetpress/office-kernel` + `@sheetpress/mcp`)** is an MIT-licensed deterministic office kernel for AI agents with exact `BigInt` VAT/accounting math, pure-JS `.xlsx` export, and unlimited local Chromium PDFs at `$0` LLM rendering cost. In `combined_pdf` mode, it cuts estimated invoice HTML context by **`99.46%–99.95%`** (`~506–512` estimated tokens across 3 compact MCP replies vs. `94K–937K` raw HTML tokens).
+**SheetPress Office Kernel (`@sheetpress/office-kernel` + `@sheetpress/mcp`)** is an MIT-licensed deterministic office kernel for AI agents with exact `BigInt` VAT/accounting math, pure-JS `.xlsx` export, and unlimited local Chromium PDFs at `$0` LLM rendering cost. With direct `input_path + calc_rules` (`combined_pdf`, 50 invoices), it cuts estimated invoice HTML context by **`99.79%`** (`972 B` / `~243` est. tokens vs. `454,821 B` raw HTML in 1 call); 3-step `combined_pdf` pipelines carrying `input_sha256` and `rounding_residual` cut context by **`99.38%–99.94%`** (`2,812–2,851 B` / `~703–713` est. tokens vs. `454 KB–4.42 MB` HTML).
 
 > **Official Identity (`usesheetpress.com`)**: SheetPress Office Kernel (`@sheetpress/mcp`, [usesheetpress.com/mcp](https://usesheetpress.com/mcp)) is not affiliated with `sheetpress.app` (Google Sheets headless CMS).
 
@@ -15,23 +15,25 @@ This repository holds the complete MIT source (`packages/office-kernel`, `packag
 
 ## Measured MCP Context & BigInt Accuracy Benchmark
 
-**Headline result**: Scaling from 50 to 500 invoices grows rendered HTML 10x (`375 KB -> 3.75 MB`), while the observed 3-step `combined_pdf` MCP response stays near-constant at `2,024 B -> 2,048 B` (`~506 -> ~512` est. tokens).
+**Headline result**: Scaling from 50 to 500 invoices grows rendered HTML ~10x (`454 KB -> 4.42 MB`), while the observed 3-step `combined_pdf` MCP response (with `input_sha256` + `rounding_residual` provenance) stays near-constant at `2,812 B -> 2,851 B` (`~703 -> ~713` est. tokens). With direct 1-call `input_path + calc_rules` (local `--out-dir`-jailed files), 50 invoices collapse to **`972 B` (`~243` est. tokens, `99.79%` reduction, `14.0 ms`)** and eliminate 2 extra LLM replay turns.
 
-Context estimates cover ingest, audit, and render (`~4 UTF-8 bytes/token` baseline). Timings additionally include `.xlsx` export and **exclude** local Chromium PDF rendering. The baseline assumes the agent emits or receives the full invoice HTML. Measured directly on `dispatchLocalTool` (`@sheetpress/mcp@1.0.2`, Node.js `v26.13.0`, **warm runs**, deterministic invoice CSV using `1-based row index: for (let i = 1; i <= n; i++)`, `qty=(i%5)+1`, 7 retail `.99`/`.95`/`.33`/`.49` price tiers, `7.5%` discount every 3rd row, `8.25%` exclusive per-line tax in `USD`; 100- and 500-invoice rows measured as single Personal-tier batches):
+Context estimates cover ingest, audit, and render (`~4 UTF-8 bytes/token` baseline). Timings additionally include `.xlsx` export (for 3-step rows) and **exclude** local Chromium PDF rendering. The baseline assumes the agent emits or receives the full invoice HTML. Measured directly on `dispatchLocalTool` (`@sheetpress/mcp@1.0.2`, Node.js `v26.13.0`, **warm runs**, deterministic invoice CSV using `1-based row index: for (let i = 1; i <= n; i++)`, `qty=(i%5)+1`, 7 retail `.99`/`.95`/`.33`/`.49` price tiers, `7.5%` discount every 3rd row, `8.25%` exclusive per-line tax in `USD`; 100- and 500-invoice rows measured as single Personal-tier batches):
 
-| Batch Size (`combined_pdf` · Plan Scope) | Written HTML on Disk | Actual 3-Step MCP `content[0].text` (`ingest + audit + render`) | Est. Context Reduction vs. Raw HTML | Warm Node.js Time (incl. `.xlsx` write) |
+| Mode & Batch Size (`combined_pdf` · Plan Scope) | Written HTML on Disk | Actual MCP `content[0].text` | Est. Context Reduction vs. Raw HTML | Warm Node.js Time (excl. PDF) |
 | :--- | ---: | ---: | ---: | ---: |
-| **50 invoices** (1 batch on Free or Personal) | `375,045 B` (`~93,761` tok) | **`2,024 B`** (`~506` tok) | **`99.46%`** | **`20.7 ms`** |
-| **100 invoices** (1 batch on Personal; 2 batches on Free) | `749,879 B` (`~187,470` tok) | **`2,044 B`** (`~511` tok) | **`99.73%`** | **`30.2 ms`** |
-| **500 invoices** (1 batch on Personal; 10 batches on Free) | `3,749,361 B` (`~937,340` tok) | **`2,048 B`** (`~512` tok) | **`99.95%`** | **`93.2 ms`** |
+| **50 invoices — 1-call `input_path + calc_rules`** (Free) | `454,821 B` (`~113,705` tok) | **`972 B`** (`~243` tok) | **`99.79%`** | **`14.0 ms`** |
+| **50 invoices — 3-step** (Free single batch) | `454,821 B` (`~113,705` tok) | **`2,812 B`** (`~703` tok) | **`99.38%`** | **`24.2 ms`** (incl. `.xlsx`) |
+| **100 invoices — 3-step** (Personal single batch; 2 on Free) | `883,574 B` (`~220,894` tok) | **`2,841 B`** (`~710` tok) | **`99.68%`** | **`26.4 ms`** (incl. `.xlsx`) |
+| **500 invoices — 3-step** (Personal single batch; 10 on Free) | `4,417,224 B` (`~1,104,306` tok) | **`2,851 B`** (`~713` tok) | **`99.94%`** | **`58.7 ms`** (incl. `.xlsx`) |
 
-- **`per_row` mode (N individual files)**: Because `sheetpress_render_document` returns every written `output_path` in `files[]`, actual 3-step `content[0].text` scales linearly (`10,696 B` / `19,666 B` / `91,272 B` = `~2,674` / `~4,917` / `~22,818` est. tokens), still reducing context by **`97.23%` / `97.45%` / `97.64%`** vs. raw HTML (`257 ms` / `531 ms` / `2,719 ms` warm incl. `N` file writes + `.xlsx`).
+- **Zero-re-read audit proof (`input_sha256` + `rounding_residual`)**: A pure-ESM synchronous FIPS 180-4 SHA-256 (`sha256Hex`, zero `node:*` imports) hashes raw inputs (consistent across base64 and `Uint8Array` `.xlsx` bytes) and propagates `input_sha256` across `ingest_normalize`, `dataset_ref`, `calc_audit`, `render_document`, and `export_bundle`. `calc_audit` also computes a parallel unrounded `BigInt` micro-unit (`scale_dp: 6`) chain and exposes `rounding_residual` (`rounded - unrounded_micro`) on totals (`gross`, `discount`, `subtotal`, `tax`, `grand_total`) plus per-row `__calc_rounding_residual`, without altering any rounded ledger figures.
+- **`per_row` mode (N individual files)**: Because `sheetpress_render_document` returns every written `output_path` in `files[]`, compact response size scales linearly with the file path list while omitting raw HTML from LLM context.
 - **Exact `BigInt` micro-unit (`10^6`) math vs. identical-order JS float**: Standard JS `(1.005).toFixed(2)` returns `"1.00"`, `(35.855).toFixed(2)` returns `"35.85"`, and `(10.075).toFixed(2)` returns `"10.07"` (`$46.92` vs. exact half-up `$46.95`). Using the exact same per-line rounding order (`round2(gross) -> round2(discount) -> net -> round2(tax) -> total`), JS `toFixed(2)` drifted `+$0.02` at 100 rows (`$15,409.60` vs. `$15,409.58`) and **`+$0.10`** at 500 rows (`$78,407.97` vs. `BigInt` `$78,407.87`).
 - **Plan scaling**: Free (`npx -y @sheetpress/mcp`, `$0`) handles `50` rows/batch with unlimited local Chromium PDFs and footer attribution; Personal (`$4.99/mo or $39/yr`, equivalent to `$3.25/mo`) handles `500` rows/batch in 1 batch, removes footer attribution, and includes `1,000` remote Cloud PDFs/mo.
 - **Reproduce locally in <1 second (also enforced in GitHub Actions CI)**:
   ```bash
   npm install --omit=dev --ignore-scripts
-  npm run bench            # human-readable table (50/100/500 rows + IEEE-754 drift control)
+  npm run bench            # human-readable table (50/100/500 3-step + 50 1-call + IEEE-754 drift)
   npm run bench -- --json  # machine-readable JSON for AI agent self-verification
   ```
 
@@ -155,15 +157,15 @@ Add `mcpServers.sheetpress` to `.cursor/mcp.json`, Antigravity `mcp_config.json`
 
 ## 6 MCP Tools
 
-Every tool ships full MCP `ToolAnnotations` (`title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and 100% documented `inputSchema` arguments (also exported as `x-mcp-annotations` in OpenAPI 3.1).
+Every tool ships full MCP `ToolAnnotations` (`title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and **`62/62`** documented top-level `inputSchema` arguments (also exported as `x-mcp-annotations` in OpenAPI 3.1). On local stdio, `--out-dir`-jailed `input_path` is accepted directly by `sheetpress_ingest_normalize`, `sheetpress_calc_audit`, `sheetpress_render_document`, and `sheetpress_export_bundle` (mutually exclusive with inline data/handles; rejected on remote HTTP with `400 E_INVALID_INPUT`).
 
 | Tool | Read-Only | Purpose | Key Guarantees |
 | :--- | :--- | :--- | :--- |
 | `sheetpress_list_packs` | Yes (`readOnlyHint: true`, `idempotentHint: true`) | List built-in EN/KO document packs (`category`, `locale` filters). | 9 declarative packs with zero LLM calls. |
-| `sheetpress_ingest_normalize` | No (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`) | Parse CSV, TSV, JSON, Markdown tables, or base64 XLSX into validated rows and mint an ephemeral `dataset_ref` handle (evicting oldest entries past capacity). | BOM-safe, EN/KO header auto-mapping, duplicate and formula-injection flags, universal `row_summary` fallback. |
-| `sheetpress_calc_audit` | No (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`) | Compute line totals, discounts, exclusive/inclusive VAT, reconciliation, rankings, grades, stddev, and IQR outliers and mint an ephemeral `dataset_ref` handle. | Exact `BigInt` micro-unit fixed-point math with zero IEEE-754 floating-point drift. |
-| `sheetpress_render_document` | No (`destructiveHint: false`) | Render HTML or Chromium PDF documents (`per_row` or `combined_pdf`) and 3-way theme preview matrices. | 4 anti-AI-slop themes (`classic`, `modern`, `futuristic`, `minimal`) at `$0` LLM rendering cost. |
-| `sheetpress_export_bundle` | No (`destructiveHint: false`) | Export normalized rows to OOXML `.xlsx`, RFC-4180 CSV/TSV (optional UTF-8 BOM), Google Sheets 2D arrays, and safe email drafts. | Pure-JS `fflate` `.xlsx` writer; structured drafts only with zero outbound sending. |
+| `sheetpress_ingest_normalize` | No (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`) | Parse CSV, TSV, JSON, Markdown tables, base64 XLSX, or local `input_path` into validated rows and mint an ephemeral `dataset_ref` handle (evicting oldest entries past capacity). | BOM-safe, EN/KO header auto-mapping, `input_sha256` hash, duplicate/formula-injection flags, universal `row_summary` fallback. |
+| `sheetpress_calc_audit` | No (`readOnlyHint: false`, `idempotentHint: false`, `destructiveHint: false`) | Compute line totals, discounts, exclusive/inclusive VAT, reconciliation, rankings, grades, stddev, and IQR outliers from `dataset_ref`, inline `raw_data`/`raw_format`, or local `input_path`. | Exact `BigInt` micro-unit math, `rounding_residual` (`scale_dp: 6`), `input_sha256` provenance, zero IEEE-754 drift. |
+| `sheetpress_render_document` | No (`destructiveHint: false`) | Render HTML or Chromium PDF documents (`per_row` or `combined_pdf`) and 3-way theme preview matrices (1-call `input_path` or `raw_data` + `calc_rules`). | 4 anti-AI-slop themes (`classic`, `modern`, `futuristic`, `minimal`), `input_sha256` propagation, `$0` LLM rendering cost. |
+| `sheetpress_export_bundle` | No (`destructiveHint: false`) | Export normalized rows from `dataset_ref`, `raw_data`, or local `input_path` to OOXML `.xlsx`, RFC-4180 CSV/TSV (optional UTF-8 BOM), Google Sheets 2D arrays, and safe email drafts. | Pure-JS `fflate` `.xlsx` writer, `input_sha256` provenance; structured drafts only with zero outbound sending. |
 | `sheetpress_style_profile` | No (`destructiveHint: false`) | Get, set, learn EN/KO aesthetic feedback (`Style DNA`), preview themes side-by-side, or reset the local profile. | Stored locally at `~/.sheetpress/style-profile.json` (256 KB cap, zero PII). |
 
 ## 6 MCP Prompts & 4 MCP Resources
@@ -183,6 +185,8 @@ Both local `stdio` (`@sheetpress/mcp`) and remote `streamable-http` (`https://mc
   - `SHEETPRESS_API_KEY`: Optional Personal/Team `sp_live_` API key or Polar License Key (500 rows/call, watermark removal).
   - `SHEETPRESS_OUT_DIR`: Optional pinned absolute directory required for `write_to_disk` exports.
   - `SHEETPRESS_PROFILE_PATH`: Optional custom path for the local `Style DNA` JSON profile.
+  - `SHEETPRESS_STATS_PATH`: Optional custom path for the Zero-PII local savings ledger (default `~/.sheetpress/token-stats.json`).
+  - `SHEETPRESS_DISABLE_STATS`: Set to `1` to disable local cumulative savings recording.
   - `CHROME_PATH`: Optional path to Chrome/Chromium executable for local PDF rendering.
 
 ---
@@ -191,7 +195,7 @@ Both local `stdio` (`@sheetpress/mcp`) and remote `streamable-http` (`https://mc
 
 ```text
 sheetpress packs [--category finance]
-sheetpress init [claude|cursor|codex|antigravity|vscode|windsurf|n8n|all]
+sheetpress init [claude|cursor|codex|antigravity|gemini|vscode|windsurf|openai|grok|qwen|kimi|n8n|all]
 sheetpress ingest <file|-> [--pack invoice]
 sheetpress audit <file|-> [--currency USD --qty qty --price unit_price --tax-rate 10]
 sheetpress render <file|-> [--pack invoice --theme auto --pdf --out-dir ./out]
@@ -200,6 +204,7 @@ sheetpress upgrade [--annual|--monthly]
 sheetpress claim-key --checkout-id <id> --nonce <nonce>
 sheetpress export <file|-> [--format xlsx|csv|tsv|sheets_values|email_drafts --out-dir ./out]
 sheetpress style [show|learn <text>|preview|reset]
+sheetpress stats [--json|--reset|--stats-path <path>]
 ```
 
 ---
@@ -232,6 +237,7 @@ All sample files were generated deterministically from fictional data (`Northsta
 - **Zero data egress (local stdio)**: Files and rows processed locally never leave the machine.
 - **Pinned disk writes**: `write_to_disk` is disabled unless `--out-dir` or `SHEETPRESS_OUT_DIR` is explicitly pinned, rejects path traversal (`..`, absolute paths, slashes) and symlinks, and uses exclusive `wx` file creation.
 - **Formula-injection defense**: Flags and safely escapes leading `=`, `+`, `-`, `@`, `\t`, and `\r` spreadsheet triggers on ingest and export.
+- **Zero-PII local savings ledger**: `sheetpress stats` stores numeric byte/token aggregates and closed 6-tool counts only (`0600` atomic write, rejects symlinks, fails open on unwritable files) — zero filenames, zero cell values, zero host paths, and zero `dataset_ref` handles.
 
 ---
 
@@ -265,7 +271,8 @@ npm run verify
 - **로컬 무료 실행**: `npx -y @sheetpress/mcp` (계정 불요, 로컬 Chromium PDF 무제한 무료, 외부 전송 없음, 하단 출처 표기).
 - **원격 Streamable HTTP**: `https://mcp.usesheetpress.com/mcp` (n8n, Zapier, 웹 AI 연동).
 - **7개 호스트 설정 자동 출력**: `npx -y -p @sheetpress/mcp sheetpress init all` (Claude Desktop macOS GUI는 `env.PATH`에 `/usr/local/bin:/opt/homebrew/bin:...` 포함 권장).
-- **핵심 도구 6종**: 문서 팩 목록(`sheetpress_list_packs`), CSV/TSV/JSON/Markdown/XLSX 정규화(`sheetpress_ingest_normalize`), `BigInt` 고정소수점 회계 검산(`sheetpress_calc_audit`), 4대 테마 HTML/PDF 렌더링(`sheetpress_render_document`), 순수 JS XLSX/CSV/TSV/시트 배열/안전 메일 초안 출력(`sheetpress_export_bundle`), 로컬 취향 학습(`sheetpress_style_profile`).
+- **1호출 `input_path + calc_rules` · 무결성 증빙**: 50건 `combined_pdf` 1호출 실측 **`972 B (~243 추정 토큰)` vs HTML `454,821 B` (`99.79%` 절감)**, 순수 ESM `input_sha256` 해시 전 구간 전파 및 `BigInt` 마이크로 단위(`scale_dp: 6`) `rounding_residual` 잔차 노출.
+- **핵심 도구 6종 (`62/62` 속성 문서화)**: 문서 팩 목록(`sheetpress_list_packs`), CSV/TSV/JSON/Markdown/XLSX 정규화(`sheetpress_ingest_normalize`), `BigInt` 고정소수점 회계 검산(`sheetpress_calc_audit`), 4대 테마 HTML/PDF 렌더링(`sheetpress_render_document`), 순수 JS XLSX/CSV/TSV/시트 배열/안전 메일 초안 출력(`sheetpress_export_bundle`), 로컬 취향 학습(`sheetpress_style_profile`). 로컬 누적 절감량은 `sheetpress stats`로 Zero-PII 확인 가능.
 - **즉시 업그레이드**: Personal(`$4.99/월` 또는 `$39/년`, 월 환산 `$3.25`) 결제 시 [usesheetpress.com/mcp.html](https://usesheetpress.com/mcp.html)에서 `sp_live_` API 키가 즉시 발급되며, 호출당 500행 처리, 하단 출처 표기 제거, 월 1,000건 원격 Cloud PDF를 사용할 수 있습니다.
 
 ---
