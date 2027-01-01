@@ -34,6 +34,10 @@ const REQUIRED_FILES = [
   'examples/invoice-classic.pdf',
   'examples/executive-brief-modern.pdf',
   'examples/theme-preview-matrix.html',
+  'examples/workflows/README.md',
+  'examples/workflows/n8n-invoice-audit-and-pdf.json',
+  'examples/workflows/make-http-blueprint.md',
+  'examples/workflows/openai-custom-gpt-action.md',
 ];
 
 const SECRET_RULES = [
@@ -365,6 +369,33 @@ if (auditJsonRaw !== null) {
     }
   } catch {
     fail('E_AUDIT_JSON_INVALID', 'examples/invoice-audit.json');
+  }
+}
+
+const n8nWorkflowRel = 'examples/workflows/n8n-invoice-audit-and-pdf.json';
+const n8nWorkflowRaw = readEligibleText(n8nWorkflowRel);
+if (n8nWorkflowRaw !== null) {
+  try {
+    const wf = JSON.parse(n8nWorkflowRaw);
+    if (!wf || typeof wf !== 'object' || Array.isArray(wf) || !Array.isArray(wf.nodes) || wf.nodes.length < 3 || !wf.connections || typeof wf.connections !== 'object') {
+      fail('E_N8N_WORKFLOW_SHAPE', n8nWorkflowRel);
+    } else {
+      let httpCount = 0;
+      for (const node of wf.nodes) {
+        if (node?.type === 'n8n-nodes-base.httpRequest') {
+          httpCount += 1;
+          const u = String(node?.parameters?.url || '');
+          if (!u.startsWith('https://mcp.usesheetpress.com/v1/tools/')) {
+            fail('E_N8N_WORKFLOW_URL', n8nWorkflowRel);
+          }
+        }
+      }
+      if (httpCount < 2) {
+        fail('E_N8N_WORKFLOW_HTTP_NODES', n8nWorkflowRel);
+      }
+    }
+  } catch {
+    fail('E_N8N_WORKFLOW_INVALID_JSON', n8nWorkflowRel);
   }
 }
 

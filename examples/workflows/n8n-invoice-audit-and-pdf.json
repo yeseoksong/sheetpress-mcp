@@ -1,0 +1,187 @@
+{
+  "name": "SheetPress — BigInt Audit, Document Render & XLSX Export",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "sp-trigger-1",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "csv-input",
+              "name": "raw_csv",
+              "value": "Invoice No,Client Name,Service,Qty,Unit Price,Due Date\nINV-2027-0101,Northstar Atelier LLC,Editorial Design System Audit,2,150.50,2027-01-15\nINV-2027-0102,Northstar Atelier LLC,Deterministic PDF Pipeline Setup,3,99.95,2027-01-15\nINV-2027-0103,Northstar Atelier LLC,CJK Typography Verification,1,346.00,2027-01-15",
+              "type": "string"
+            },
+            {
+              "id": "out-format",
+              "name": "output_format",
+              "value": "html",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "sp-sample-2",
+      "name": "Sample Invoice CSV",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        300
+      ],
+      "notes": "Change output_format from \"html\" (free tier, no API key required) to \"pdf_base64\" when using a Personal or Team API key for remote Cloud PDFs."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://mcp.usesheetpress.com/v1/tools/sheetpress_calc_audit",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ raw_data: $json.raw_csv, raw_format: 'csv', pack_id: 'invoice', compact: true, rules: { currency: 'USD', line_math: true, tax: { rate_pct: 10, mode: 'exclusive' } } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "sp-audit-3",
+      "name": "SheetPress BigInt Calc Audit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ],
+      "notes": "Computes exact BigInt micro-unit totals (zero IEEE-754 float drift) and returns a 15-minute RAM-only dataset_ref handle."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://mcp.usesheetpress.com/v1/tools/sheetpress_render_document",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "=sp-n8n-{{ $execution.id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ dataset_ref: $json.dataset_ref, pack_id: 'invoice', mode: 'combined_pdf', theme: 'classic', format: $('Sample Invoice CSV').item.json.output_format }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "sp-render-4",
+      "name": "SheetPress Render Document",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        200
+      ],
+      "notes": "For paid Cloud PDFs (output_format = pdf_base64), add header Authorization: Bearer <YOUR_API_KEY> via n8n Header Auth credentials. Remote Cloud PDF caps: <=25 docs/call, <=50 pages/call, 25s batch timeout."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://mcp.usesheetpress.com/v1/tools/sheetpress_export_bundle",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ dataset_ref: $('SheetPress BigInt Calc Audit').item.json.dataset_ref, pack_id: 'invoice', targets: ['xlsx', 'csv'] }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "sp-export-5",
+      "name": "SheetPress Export XLSX Bundle",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        400
+      ],
+      "notes": "Generates a pure-JS OOXML .xlsx workbook (base64) and RFC-4180 CSV from the same audited dataset_ref without resending rows."
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sample Invoice CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Invoice CSV": {
+      "main": [
+        [
+          {
+            "node": "SheetPress BigInt Calc Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SheetPress BigInt Calc Audit": {
+      "main": [
+        [
+          {
+            "node": "SheetPress Render Document",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "SheetPress Export XLSX Bundle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

@@ -37,11 +37,18 @@ Programmatic self-serve upgrade CLI: `npx -y -p @sheetpress/mcp sheetpress upgra
 npx -y skills add yeseoksong/sheetpress-mcp
 ```
 
-## Multi-Model OpenAPI 3.1 & REST (Grok, Qwen, Kimi, ChatGPT Actions)
+## Multi-Model OpenAPI 3.1 & REST (Grok, Qwen, Kimi, ChatGPT Actions, n8n, Make)
+
+One deterministic API for exact `BigInt` accounting audit, EN/KO CJK PDF generation, and pure-JS `.xlsx` export:
 
 - OpenAPI 3.1 Spec: `https://mcp.usesheetpress.com/openapi.json`
 - Export OpenAI-compatible function specs: `npx -y -p @sheetpress/mcp sheetpress tools --format openai`
 - Direct REST tool call: `POST https://mcp.usesheetpress.com/v1/tools/<tool_name>`
+- **Ready-to-import No-Code & API Automation Recipes (`examples/workflows/`)**:
+  - **n8n HTTP Workflow JSON**: [`examples/workflows/n8n-invoice-audit-and-pdf.json`](examples/workflows/n8n-invoice-audit-and-pdf.json)
+  - **Make.com HTTP Module Blueprint**: [`examples/workflows/make-http-blueprint.md`](examples/workflows/make-http-blueprint.md)
+  - **OpenAI Custom GPT Actions Guide**: [`examples/workflows/openai-custom-gpt-action.md`](examples/workflows/openai-custom-gpt-action.md)
+  - **Index & `curl` Smoke Test**: [`examples/workflows/README.md`](examples/workflows/README.md)
 
 ---
 
