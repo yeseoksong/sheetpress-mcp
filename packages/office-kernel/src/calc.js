@@ -24,16 +24,49 @@ function resolveCurrencyDp(rules) {
   return CURRENCY_DP[cur] !== undefined ? CURRENCY_DP[cur] : 2;
 }
 
-function getCellOrNull(row, fieldName) {
-  if (!fieldName || !Object.prototype.hasOwnProperty.call(row, fieldName)) return null;
-  const v = row[fieldName];
-  if (v === null || v === undefined || String(v).trim() === '') return null;
-  return v;
+function buildRowNormIndex(row) {
+  const bestByNorm = new Map();
+  for (const k of Object.keys(row)) {
+    const v = row[k];
+    if (v === null || v === undefined || String(v).trim() === '') continue;
+    const norm = normHeaderKey(k);
+    if (!norm) continue;
+    const prev = bestByNorm.get(norm);
+    // Deterministic UTF-16 code-unit tie-breaker so key insertion order never alters totals.
+    if (!prev || k < prev.key) {
+      bestByNorm.set(norm, { key: k, val: v });
+    }
+  }
+  return bestByNorm;
 }
 
-function computeLine(row, lineFields, rules, dp, roundingMode, parseOpts) {
-  const qtyRaw = getCellOrNull(row, lineFields.qty);
-  const priceRaw = getCellOrNull(row, lineFields.unit_price);
+function getCellOrNull(row, fieldName, orderedAliases = null, rowNormCache = null) {
+  const hasAliases = Array.isArray(orderedAliases) && orderedAliases.length > 0;
+  if (!fieldName && !hasAliases) return null;
+  if (fieldName && Object.prototype.hasOwnProperty.call(row, fieldName)) {
+    const v = row[fieldName];
+    if (v !== null && v !== undefined && String(v).trim() !== '') return v;
+    if (!hasAliases) return null;
+  }
+  if (hasAliases) {
+    let bestByNorm;
+    if (rowNormCache) {
+      if (!rowNormCache.map) rowNormCache.map = buildRowNormIndex(row);
+      bestByNorm = rowNormCache.map;
+    } else {
+      bestByNorm = buildRowNormIndex(row);
+    }
+    for (const alias of orderedAliases) {
+      const hit = bestByNorm.get(alias);
+      if (hit) return hit.val;
+    }
+  }
+  return null;
+}
+
+function computeLine(row, lineFields, rules, dp, roundingMode, parseOpts, inferredAliasMap = null, rowNormCache = null) {
+  const qtyRaw = getCellOrNull(row, lineFields.qty, inferredAliasMap?.qty || null, rowNormCache);
+  const priceRaw = getCellOrNull(row, lineFields.unit_price, inferredAliasMap?.unit_price || null, rowNormCache);
   if (qtyRaw === null && priceRaw === null) {
     return null;
   }
@@ -47,8 +80,8 @@ function computeLine(row, lineFields, rules, dp, roundingMode, parseOpts) {
     });
   }
 
-  const pctRaw = getCellOrNull(row, lineFields.discount_pct);
-  const fixRaw = getCellOrNull(row, lineFields.discount_fixed);
+  const pctRaw = getCellOrNull(row, lineFields.discount_pct, inferredAliasMap?.discount_pct || null, rowNormCache);
+  const fixRaw = getCellOrNull(row, lineFields.discount_fixed, inferredAliasMap?.discount_fixed || null, rowNormCache);
   const discPct = pctRaw === null ? 0n : parseMicroDecimal(pctRaw, parseOpts);
   const discFixed = fixRaw === null ? 0n : roundScaled(parseMicroDecimal(fixRaw, parseOpts), dp, roundingMode);
 
@@ -88,6 +121,199 @@ function computeLine(row, lineFields, rules, dp, roundingMode, parseOpts) {
   }
 
   return { gross, discount: totalDiscount, afterDiscount, net, tax, total };
+}
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function normHeaderKey(key) {
+  return String(key).normalize('NFC').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+}
+
+const LINE_FIELD_ALIASES = Object.freeze({
+  qty: Object.freeze(['qty', 'quantity', 'units', '수량', '개수']),
+  unit_price: Object.freeze(['unit price', 'unitprice', 'price', 'unit cost', '단가', '판매단가', '공급단가']),
+  unit_price_rate_fallback: Object.freeze(['rate']),
+  discount_pct: Object.freeze(['discount pct', 'discount rate', 'discount %', 'discount%', 'disc pct', 'disc rate', '할인율']),
+  discount_fixed: Object.freeze(['discount fixed', 'discount amount', 'disc amount', '할인액', '할인금액']),
+  reported_subtotal_explicit: Object.freeze(['reported subtotal', 'reported_subtotal']),
+  reported_subtotal_reconcile: Object.freeze(['subtotal', 'sub total', 'net amount', '공급가액', '소계']),
+  reported_tax_explicit: Object.freeze(['reported tax', 'reported_tax']),
+  reported_tax_reconcile: Object.freeze(['tax amount', 'vat', 'tax', '부가세', '세액']),
+  reported_total_explicit: Object.freeze(['reported total', 'reported_total']),
+  reported_total_reconcile: Object.freeze(['total amount', 'grand total', 'line total', 'total', '합계', '총액']),
+});
+
+/**
+ * Resolves line-math column bindings in strict precedence order:
+ * 1) Explicit `rules.line_fields` (exact keys, unchanged legacy behavior)
+ * 2) Object alias `rules.line_math` (exact keys)
+ * 3) Opt-out `rules.line_math === false` -> null
+ * 4) Auto-inference when `line_math: true`, `userRules.tax`/`discount`/`discount_order`/`reconcile`,
+ *    or explicit `mapping` (`qty`/`unit_price`) is supplied:
+ *    - Preserves exact original keys from `mapping` (no trim mutation); in inferred mode, falls back
+ *      to ordered alias lookup when a selected column is unset, missing, or empty on a row (including late qty)
+ *    - Multiple keys normalizing identically break ties by ascending UTF-16 code-unit order (insertion-order invariant)
+ *    - Ambiguous `rate` only binds as `unit_price` when a `qty` column is present and no standard price alias matched
+ *    - Generic `discount` binds to `discount_pct`/`discount_fixed` only when `discount.mode` specifies it
+ *    - Generic `subtotal`/`tax`/`total` reconcile columns only bind when `rules.reconcile === true`
+ */
+function resolveLineFields(rows, rules, userRules, mapping) {
+  if (isPlainObject(rules.line_fields)) return { lineFields: rules.line_fields, aliasMap: null, warning: null };
+  if (isPlainObject(rules.line_math)) return { lineFields: rules.line_math, aliasMap: null, warning: null };
+  if (rules.line_math === false) return { lineFields: null, aliasMap: null, warning: null };
+
+  const mapObj = isPlainObject(mapping) ? mapping : null;
+  const hasExplicitLineMapping = Boolean(
+    mapObj &&
+      ((Object.hasOwn(mapObj, 'qty') && typeof mapObj.qty === 'string' && mapObj.qty.trim()) ||
+        (Object.hasOwn(mapObj, 'unit_price') && typeof mapObj.unit_price === 'string' && mapObj.unit_price.trim()))
+  );
+  const shouldInfer =
+    rules.line_math === true ||
+    Boolean(userRules.tax) ||
+    Boolean(userRules.discount) ||
+    Boolean(userRules.discount_order) ||
+    userRules.reconcile === true ||
+    hasExplicitLineMapping;
+  if (!shouldInfer) return { lineFields: null, aliasMap: null, warning: null };
+
+  const normToActual = new Map();
+  const scanRange = (start, end) => {
+    for (let i = start; i < end; i++) {
+      const row = rows[i];
+      if (!isPlainObject(row)) continue;
+      for (const key of Object.keys(row)) {
+        const norm = normHeaderKey(key);
+        if (norm && !normToActual.has(norm)) {
+          normToActual.set(norm, key);
+        }
+      }
+    }
+  };
+  const fastLimit = Math.min(rows.length, 20);
+  scanRange(0, fastLimit);
+
+  const pickMapped = (canonical) => {
+    if (!mapObj || !Object.hasOwn(mapObj, canonical)) return null;
+    const val = mapObj[canonical];
+    return typeof val === 'string' && val.trim().length > 0 ? val : null;
+  };
+  const pickAlias = (aliases) => {
+    for (const alias of aliases) {
+      const found = normToActual.get(normHeaderKey(alias));
+      if (found) return found;
+    }
+    return null;
+  };
+  const makeOrderedAliases = (selected, mapped, aliases) => {
+    const out = [];
+    const seen = new Set();
+    const add = (val) => {
+      if (!val) return;
+      const n = normHeaderKey(val);
+      if (n && !seen.has(n)) {
+        seen.add(n);
+        out.push(n);
+      }
+    };
+    add(selected);
+    add(mapped);
+    for (const a of aliases) add(a);
+    return out;
+  };
+
+  let mappedQty = pickMapped('qty');
+  let mappedUnitPrice = pickMapped('unit_price');
+  let qty = mappedQty || pickAlias(LINE_FIELD_ALIASES.qty);
+  let directUnitPrice = mappedUnitPrice || pickAlias(LINE_FIELD_ALIASES.unit_price);
+  let usedRateFallback = false;
+  let unitPrice = directUnitPrice;
+  if (!unitPrice && qty) {
+    const rateCol = pickAlias(LINE_FIELD_ALIASES.unit_price_rate_fallback);
+    if (rateCol) {
+      unitPrice = rateCol;
+      usedRateFallback = true;
+    }
+  }
+
+  // Sparse-table fallback: only scan past row 20 when unit_price was not found in the first 20 rows.
+  if (!unitPrice && rows.length > fastLimit) {
+    scanRange(fastLimit, rows.length);
+    qty = mappedQty || pickAlias(LINE_FIELD_ALIASES.qty);
+    directUnitPrice = mappedUnitPrice || pickAlias(LINE_FIELD_ALIASES.unit_price);
+    unitPrice = directUnitPrice;
+    if (!unitPrice && qty) {
+      const rateCol = pickAlias(LINE_FIELD_ALIASES.unit_price_rate_fallback);
+      if (rateCol) {
+        unitPrice = rateCol;
+        usedRateFallback = true;
+      }
+    }
+  }
+
+  if (!unitPrice) {
+    const warning =
+      rules.line_math === true
+        ? 'line_math was requested, but no recognizable unit_price column was found in rows.'
+        : null;
+    return { lineFields: null, aliasMap: null, warning };
+  }
+
+  const inferred = { unit_price: unitPrice };
+  // Only allow `rate` as a per-row fallback when `rate` was actually selected as unit_price.
+  const unitPriceAliases = usedRateFallback
+    ? [...LINE_FIELD_ALIASES.unit_price, ...LINE_FIELD_ALIASES.unit_price_rate_fallback]
+    : LINE_FIELD_ALIASES.unit_price;
+  const aliasMap = {
+    unit_price: makeOrderedAliases(unitPrice, mappedUnitPrice, unitPriceAliases),
+    // Always allow per-row qty alias lookup in inferred mode so qty columns appearing past row 20 are honored.
+    qty: makeOrderedAliases(qty && qty !== unitPrice ? qty : null, mappedQty, LINE_FIELD_ALIASES.qty),
+  };
+
+  if (qty && qty !== unitPrice) {
+    inferred.qty = qty;
+  }
+
+  const discountMode = isPlainObject(userRules.discount) ? String(userRules.discount.mode || '').trim().toLowerCase() : '';
+  const discPctAliases = discountMode === 'percent'
+    ? [...LINE_FIELD_ALIASES.discount_pct, 'discount']
+    : LINE_FIELD_ALIASES.discount_pct;
+  const discFixAliases = discountMode === 'fixed'
+    ? [...LINE_FIELD_ALIASES.discount_fixed, 'discount']
+    : LINE_FIELD_ALIASES.discount_fixed;
+
+  const mappedDiscPct = pickMapped('discount_pct');
+  const discountPct = mappedDiscPct || pickAlias(discPctAliases);
+  if (discountPct && discountPct !== unitPrice && discountPct !== qty) {
+    inferred.discount_pct = discountPct;
+    aliasMap.discount_pct = makeOrderedAliases(discountPct, mappedDiscPct, discPctAliases);
+  }
+  const mappedDiscFix = pickMapped('discount_fixed');
+  const discountFixed = mappedDiscFix || pickAlias(discFixAliases);
+  if (discountFixed && discountFixed !== unitPrice && discountFixed !== qty && discountFixed !== inferred.discount_pct) {
+    inferred.discount_fixed = discountFixed;
+    aliasMap.discount_fixed = makeOrderedAliases(discountFixed, mappedDiscFix, discFixAliases);
+  }
+
+  if (rules.reconcile !== false) {
+    const reconcileAll = rules.reconcile === true;
+    for (const [slot, expAliases, recAliases] of [
+      ['reported_subtotal', LINE_FIELD_ALIASES.reported_subtotal_explicit, LINE_FIELD_ALIASES.reported_subtotal_reconcile],
+      ['reported_tax', LINE_FIELD_ALIASES.reported_tax_explicit, LINE_FIELD_ALIASES.reported_tax_reconcile],
+      ['reported_total', LINE_FIELD_ALIASES.reported_total_explicit, LINE_FIELD_ALIASES.reported_total_reconcile],
+    ]) {
+      const mapped = pickMapped(slot);
+      const found = mapped || pickAlias(expAliases) || (reconcileAll ? pickAlias(recAliases) : null);
+      if (found) {
+        inferred[slot] = found;
+        aliasMap[slot] = makeOrderedAliases(found, mapped, reconcileAll ? [...expAliases, ...recAliases] : expAliases);
+      }
+    }
+  }
+
+  return { lineFields: inferred, aliasMap, warning: null };
 }
 
 /**
@@ -133,7 +359,14 @@ export function calcAudit(input = {}) {
 
   const computedRows = rows.map((r) => ({ ...r }));
   const discrepancies = [];
-  const lineFields = rules.line_fields || null;
+  const warnings = [];
+  const { lineFields, aliasMap: inferredAliasMap, warning: lineWarning } = resolveLineFields(
+    rows,
+    rules,
+    userRules,
+    input.mapping
+  );
+  if (lineWarning) warnings.push(lineWarning);
 
   let sumGross = 0n;
   let sumDiscount = 0n;
@@ -143,7 +376,8 @@ export function calcAudit(input = {}) {
 
   if (lineFields) {
     for (let i = 0; i < rows.length; i++) {
-      const calc = computeLine(rows[i], lineFields, rules, dp, roundingMode, parseOpts);
+      const rowNormCache = inferredAliasMap ? { map: null } : null;
+      const calc = computeLine(rows[i], lineFields, rules, dp, roundingMode, parseOpts, inferredAliasMap, rowNormCache);
       if (!calc) continue;
       sumGross += calc.gross;
       sumDiscount += calc.discount;
@@ -157,7 +391,7 @@ export function calcAudit(input = {}) {
       computedRows[i].__calc_tax = formatMicroDecimal(calc.tax, dp);
       computedRows[i].__calc_total = formatMicroDecimal(calc.total, dp);
 
-      const repSub = getCellOrNull(rows[i], lineFields.reported_subtotal);
+      const repSub = getCellOrNull(rows[i], lineFields.reported_subtotal, inferredAliasMap?.reported_subtotal || null, rowNormCache);
       if (repSub !== null) {
         const rep = roundScaled(parseMicroDecimal(repSub, parseOpts), dp, roundingMode);
         if (rep !== calc.net) {
@@ -172,7 +406,7 @@ export function calcAudit(input = {}) {
         }
       }
 
-      const repTax = getCellOrNull(rows[i], lineFields.reported_tax);
+      const repTax = getCellOrNull(rows[i], lineFields.reported_tax, inferredAliasMap?.reported_tax || null, rowNormCache);
       if (repTax !== null && taxScope === 'per_line') {
         const rep = roundScaled(parseMicroDecimal(repTax, parseOpts), dp, roundingMode);
         if (rep !== calc.tax) {
@@ -187,7 +421,7 @@ export function calcAudit(input = {}) {
         }
       }
 
-      const repTot = getCellOrNull(rows[i], lineFields.reported_total);
+      const repTot = getCellOrNull(rows[i], lineFields.reported_total, inferredAliasMap?.reported_total || null, rowNormCache);
       if (repTot !== null && taxScope === 'per_line') {
         const rep = roundScaled(parseMicroDecimal(repTot, parseOpts), dp, roundingMode);
         if (rep !== calc.total) {
@@ -393,6 +627,7 @@ export function calcAudit(input = {}) {
     discrepancies,
     anomalies,
     duplicates,
+    ...(warnings.length > 0 ? { warnings } : {}),
     summary: {
       row_count: rows.length,
       discrepancy_count: discrepancies.length,

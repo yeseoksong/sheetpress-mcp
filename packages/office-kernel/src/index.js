@@ -125,7 +125,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
     name: 'sheetpress_ingest_normalize',
     title: 'Ingest and Normalize Tabular Data',
     description:
-      'Cut context tokens up to 99%: parse CSV/TSV/JSON/Markdown/XLSX (or local input_path inside --out-dir so raw data never enters LLM context), auto-map EN/KO headers, flag duplicates/formula injection, and set compact=true to return a ~160-token digest + reusable dataset_ref handle.',
+      'Parse CSV, TSV, JSON, Markdown, or XLSX tables (or read a local input_path inside --out-dir directly from disk), auto-map EN/KO headers, flag duplicates and unsafe spreadsheet formula prefixes, and set compact=true to return a concise schema digest and reusable dataset_ref handle.',
     annotations: Object.freeze({
       title: 'Ingest and Normalize Tabular Data',
       readOnlyHint: false,
@@ -147,7 +147,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         input_path: {
           type: 'string',
-          description: 'Local filename inside pinned --out-dir / SHEETPRESS_OUT_DIR so the LLM never loads raw CSV/XLSX into context.',
+          description: 'Relative filename inside pinned --out-dir / SHEETPRESS_OUT_DIR to read local CSV or XLSX files directly from disk.',
         },
         compact: {
           type: 'boolean',
@@ -217,7 +217,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         rules: {
           type: 'object',
-          description: 'Optional BigInt audit rules object (currency, line_math, tax rate_pct and exclusive/inclusive mode, discount, reconcile, ranking, outlier IQR checks).',
+          description: 'Optional BigInt audit rules object (currency, line_fields or line_math auto-detection, tax rate_pct and exclusive/inclusive mode, discount_order, reconcile, ranking, outlier IQR checks).',
         },
       },
       additionalProperties: false,
@@ -227,7 +227,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
     name: 'sheetpress_render_document',
     title: 'Render Editorial HTML or PDF Document',
     description:
-      'Save ~4,200 output tokens per doc ($0 LLM render cost): render publication-grade HTML/PDF across 4 anti-AI-slop themes (classic, modern, futuristic, minimal) and 9 packs. Supports 1-call stateless pipeline (raw_data + calc_rules) or zero-context dataset_ref handles.',
+      'Render publication-grade HTML or PDF documents across 4 editorial themes (classic, modern, futuristic, minimal) and 9 packs at $0 render cost. Supports 1-call stateless pipelines (raw_data + calc_rules) or compact dataset_ref handles.',
     annotations: Object.freeze({
       title: 'Render Editorial HTML or PDF Document',
       readOnlyHint: false,
@@ -297,7 +297,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         write_to_disk: {
           type: 'boolean',
-          description: 'Local stdio only: write rendered HTML/PDF using exclusive file creation inside pinned --out-dir / SHEETPRESS_OUT_DIR.',
+          description: 'Local stdio only: write new HTML or PDF files inside pinned --out-dir / SHEETPRESS_OUT_DIR without overwriting existing files.',
         },
         filename: {
           type: 'string',
@@ -305,7 +305,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         style_profile: {
           type: 'object',
-          description: 'Optional inline Style DNA profile JSON overriding the saved local ~/.sheetpress/style-profile.json preferences.',
+          description: 'Optional inline Style DNA profile JSON applied in place of saved local style preferences for this render.',
         },
         reinforce: {
           type: 'boolean',

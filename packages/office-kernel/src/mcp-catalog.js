@@ -18,7 +18,7 @@ export const MCP_PROMPTS = Object.freeze([
   }),
   Object.freeze({
     name: 'executive-brief-from-table',
-    description: 'Audit a table via BigInt statistics and produce an anti-AI-slop executive brief.',
+    description: 'Audit a table via BigInt statistics and produce an editorial executive brief.',
     arguments: Object.freeze([
       Object.freeze({ name: 'title', description: 'Brief title', required: false }),
       Object.freeze({ name: 'theme', description: 'classic, modern, futuristic, minimal, or auto', required: false }),
@@ -76,7 +76,7 @@ const PROMPT_BUILDERS = Object.freeze({
     description: 'Batch render certificates or event tickets at $0 LLM rendering cost.',
     text:
       `Pass the attendee/recipient rows directly into sheetpress_render_document(pack_id="${a.pack_id || 'certificate'}", raw_data=..., theme="${a.theme || 'auto'}", compact=true). ` +
-      `Locally pass write_to_disk=true with --out-dir so HTML/PDF files never enter context.`,
+      `Locally pass write_to_disk=true with --out-dir to write HTML/PDF files directly to disk.`,
   }),
   'score-report-audit': (a) => ({
     description: 'Deterministic grade/ranking audit and report rendering.',
@@ -88,7 +88,7 @@ const PROMPT_BUILDERS = Object.freeze({
     description: 'Sanitize messy tables into clean OOXML XLSX and UTF-8 BOM CSV.',
     text:
       `Call sheetpress_export_bundle(raw_data=..., targets=["xlsx","csv"], sheet_name="${a.sheet_name || 'Export'}", csv_bom=true, compact=true) ` +
-      `to strip formula injection, fix locale numbers, and return download-ready outputs without echoing clean rows.`,
+      `to neutralize unsafe spreadsheet formula prefixes, fix locale numbers, and return download-ready outputs without echoing clean rows.`,
   }),
   'tune-brand-style': (a) => ({
     description: 'Compare SheetPress themes and learn deterministic Style DNA feedback.',
