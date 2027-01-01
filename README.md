@@ -1,22 +1,33 @@
 # SheetPress Office Kernel MCP (`@sheetpress/mcp`)
 
 [![npm @sheetpress/mcp](https://img.shields.io/npm/v/@sheetpress/mcp)](https://www.npmjs.com/package/@sheetpress/mcp)
+[![mcptry](https://mcptry.com/badge/com.usesheetpress/sheetpress-mcp)](https://mcptry.com/servers/com.usesheetpress/sheetpress-mcp)
 [![yeseoksong/sheetpress-mcp MCP server](https://glama.ai/mcp/servers/yeseoksong/sheetpress-mcp/badges/score.svg)](https://glama.ai/mcp/servers/yeseoksong/sheetpress-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**This repository contains the complete MIT open-source implementation of `@sheetpress/office-kernel` (`packages/office-kernel`) and `@sheetpress/mcp` (`packages/mcp-server`)**, alongside the MCP directory manifests, `skills.sh` Agent Skill (`skills/sheetpress-office-kernel/SKILL.md`), Dockerfile (built directly from local source), and deterministic sample outputs.
+**SheetPress Office Kernel (`@sheetpress/office-kernel` + `@sheetpress/mcp`)** is an MIT-licensed deterministic office kernel for AI agents with exact `BigInt` VAT/accounting math, pure-JS `.xlsx` export, and unlimited local Chromium PDFs at `$0` LLM rendering cost. In `combined_pdf` mode, it cuts estimated invoice HTML context by **`99.46%–99.95%`** (`~506–512` estimated tokens across 3 compact MCP replies vs. `94K–937K` raw HTML tokens).
 
-Built to cut **table, PDF, XLSX, and accounting tokens by up to 99%** across **Claude, Grok, Qwen, Kimi, Gemini, and GPT**: zero-context `dataset_ref` handles, compact `~160`-token digests, local `--out-dir`-jailed `input_path` reads, 1-call `raw_data + calc_rules` pipelines, exact `BigInt` fixed-point VAT/accounting audit, 9 EN/KO document packs, 4 editorial anti-AI-slop themes (`classic`, `modern`, `futuristic`, `minimal`), local `Style DNA` taste learning, pure-JS `.xlsx` export, unlimited local Chromium PDFs, remote Streamable HTTP MCP (`https://mcp.usesheetpress.com/mcp`), and OpenAPI 3.1 REST (`https://mcp.usesheetpress.com/openapi.json`).
+> **Official Identity (`usesheetpress.com`)**: SheetPress Office Kernel (`@sheetpress/mcp`, [usesheetpress.com/mcp](https://usesheetpress.com/mcp)) is not affiliated with `sheetpress.app` (Google Sheets headless CMS).
+
+This repository holds the complete MIT source (`packages/office-kernel`, `packages/mcp-server`), MCP directory manifests, `skills.sh` Agent Skill (`skills/sheetpress-office-kernel/SKILL.md`), source-build `Dockerfile`, and deterministic sample outputs. Works with **Claude, Grok, Qwen, Kimi, Gemini, GPT, Cursor, Codex, Antigravity, VS Code, Windsurf, and n8n** via compact `dataset_ref` handles (`~130–215` est. tokens/call), local `--out-dir`-jailed file I/O, 9 EN/KO document packs, 4 anti-AI-slop editorial themes (`classic`, `modern`, `futuristic`, `minimal`), local `Style DNA` taste learning, remote Streamable HTTP (`https://mcp.usesheetpress.com/mcp`), and OpenAPI 3.1 REST (`https://mcp.usesheetpress.com/openapi.json`).
 
 ---
 
-## Why AI Agents Save 99% of Tokens
+## Measured MCP Context & BigInt Accuracy Benchmark
 
-| Workflow (100 Docs / 500 Rows) | Tokens Used | Est. LLM API Cost | Guarantee |
-| :--- | ---: | ---: | :--- |
-| Raw LLM HTML/CSS/Python generation | `~450,000+` | `~$6.30+` (`~$31.50` / 500) | Context overflow, float VAT drift, layout breakage |
-| SheetPress Free (`npx -y @sheetpress/mcp`) | `~480` handle tokens | `$0.00` render cost | `BigInt` math, `50` rows/call, unlimited local Chrome PDF |
-| SheetPress Personal (`$3.25/mo` annual / `$4.99/mo`) | `~480` handle tokens | `$0.00` render cost | `500` rows/call (1 turn vs 10), no footer, `1,000` Cloud PDFs/mo |
+**Headline result**: Scaling from 50 to 500 invoices grows rendered HTML 10x (`375 KB -> 3.75 MB`), while the observed 3-step `combined_pdf` MCP response stays near-constant at `2,024 B -> 2,048 B` (`~506 -> ~512` est. tokens).
+
+Context estimates cover ingest, audit, and render (`~4 UTF-8 bytes/token` baseline). Timings additionally include `.xlsx` export and **exclude** local Chromium PDF rendering. The baseline assumes the agent emits or receives the full invoice HTML. Measured directly on `dispatchLocalTool` (`@sheetpress/mcp@1.0.2`, Node.js `v26.13.0`, **warm runs**, deterministic invoice CSV using `1-based row index: for (let i = 1; i <= n; i++)`, `qty=(i%5)+1`, 7 retail `.99`/`.95`/`.33`/`.49` price tiers, `7.5%` discount every 3rd row, `8.25%` exclusive per-line tax in `USD`; 100- and 500-invoice rows measured as single Personal-tier batches):
+
+| Batch Size (`combined_pdf` · Plan Scope) | Written HTML on Disk | Actual 3-Step MCP `content[0].text` (`ingest + audit + render`) | Est. Context Reduction vs. Raw HTML | Warm Node.js Time (incl. `.xlsx` write) |
+| :--- | ---: | ---: | ---: | ---: |
+| **50 invoices** (1 batch on Free or Personal) | `375,045 B` (`~93,761` tok) | **`2,024 B`** (`~506` tok) | **`99.46%`** | **`20.7 ms`** |
+| **100 invoices** (1 batch on Personal; 2 batches on Free) | `749,879 B` (`~187,470` tok) | **`2,044 B`** (`~511` tok) | **`99.73%`** | **`30.2 ms`** |
+| **500 invoices** (1 batch on Personal; 10 batches on Free) | `3,749,361 B` (`~937,340` tok) | **`2,048 B`** (`~512` tok) | **`99.95%`** | **`93.2 ms`** |
+
+- **`per_row` mode (N individual files)**: Because `sheetpress_render_document` returns every written `output_path` in `files[]`, actual 3-step `content[0].text` scales linearly (`10,696 B` / `19,666 B` / `91,272 B` = `~2,674` / `~4,917` / `~22,818` est. tokens), still reducing context by **`97.23%` / `97.45%` / `97.64%`** vs. raw HTML (`257 ms` / `531 ms` / `2,719 ms` warm incl. `N` file writes + `.xlsx`).
+- **Exact `BigInt` micro-unit (`10^6`) math vs. identical-order JS float**: Standard JS `(1.005).toFixed(2)` returns `"1.00"`, `(35.855).toFixed(2)` returns `"35.85"`, and `(10.075).toFixed(2)` returns `"10.07"` (`$46.92` vs. exact half-up `$46.95`). Using the exact same per-line rounding order (`round2(gross) -> round2(discount) -> net -> round2(tax) -> total`), JS `toFixed(2)` drifted `+$0.02` at 100 rows (`$15,409.60` vs. `$15,409.58`) and **`+$0.10`** at 500 rows (`$78,407.97` vs. `BigInt` `$78,407.87`).
+- **Plan scaling**: Free (`npx -y @sheetpress/mcp`, `$0`) handles `50` rows/batch with unlimited local Chromium PDFs and footer attribution; Personal (`$4.99/mo or $39/yr`, equivalent to `$3.25/mo`) handles `500` rows/batch in 1 batch, removes footer attribution, and includes `1,000` remote Cloud PDFs/mo.
 
 Programmatic self-serve upgrade CLI: `npx -y -p @sheetpress/mcp sheetpress upgrade` (returns Polar checkout URL + `claim_nonce`; retrieve your one-time `sp_live_...` API key via `sheetpress claim-key`).
 
@@ -196,9 +207,9 @@ All sample files were generated deterministically from fictional data (`Northsta
 
 | Plan | Price | Limits & Features |
 | :--- | :--- | :--- |
-| **Free** | `$0` (no account) | 50 rows/call, unlimited local Chromium PDFs, footer watermark. |
-| **Personal** | `$4.99/mo` or `$39/yr` | 500 rows/call, watermark removed, 1,000 remote Cloud PDFs/mo. Instant self-serve Polar checkout and one-time `sp_live_` key claim at [usesheetpress.com/mcp.html](https://usesheetpress.com/mcp.html). |
-| **Team** | `$19/mo` or `$149/yr` | Up to 25 Google Workspace seats via the SheetPress for Google Sheets™ add-on. Shared Team `sp_live_` API key supported in MCP: 500 rows/call, watermark removed, 5,000 remote Cloud PDFs/mo. |
+| **Free** | `$0` (no account) | 50 rows/call, unlimited local Chromium PDFs, footer attribution. |
+| **Personal** | `$4.99/mo or $39/yr` (`$3.25/mo` annual eq.) | 500 rows/call, footer attribution removed, 1,000 remote Cloud PDFs/mo. Instant self-serve Polar checkout and one-time `sp_live_` key claim at [usesheetpress.com/mcp.html](https://usesheetpress.com/mcp.html). |
+| **Team** | `$19/mo or $149/yr` | Up to 25 Google Workspace seats via the SheetPress for Google Sheets™ add-on. Shared Team `sp_live_` API key supported in MCP: 500 rows/call, footer attribution removed, 5,000 remote Cloud PDFs/mo. |
 
 ---
 
@@ -219,12 +230,12 @@ All sample files were generated deterministically from fictional data (`Northsta
 - [`glama.json`](glama.json) — Glama maintainer ownership manifest.
 - [`Dockerfile`](Dockerfile) — Non-root Node 22 Alpine container image for automated registry inspection.
 
-### Online Inspection & Glama Listing
+### Independent Audits & Directory Listings
 
-Inspect the [SheetPress Office Kernel MCP server listing on Glama](https://glama.ai/mcp/servers/yeseoksong/sheetpress-mcp) before installing locally to:
-
-- Browse all 6 MCP tools, schemas, and automated container quality scores.
-- Test the server online using [MCP Inspector](https://glama.ai/mcp/inspector).
+- **Official MCP Registry**: `com.usesheetpress/sheetpress-mcp` (`v1.0.2`, `active`)
+- **`mcptry` Independent Audit (`100/100` · `Security A` · `Domain verified`)**: [mcptry.com/servers/com.usesheetpress/sheetpress-mcp](https://mcptry.com/servers/com.usesheetpress/sheetpress-mcp)
+- **PulseMCP Verified Server**: [pulsemcp.com/servers/sheetpress](https://www.pulsemcp.com/servers/sheetpress)
+- **Glama Listing & Online Inspector**: Inspect the [SheetPress Office Kernel MCP server listing on Glama](https://glama.ai/mcp/servers/yeseoksong/sheetpress-mcp) or test tools interactively with [MCP Inspector](https://glama.ai/mcp/inspector).
 
 Verify all manifests, examples, privacy checks, and formatting locally:
 
@@ -238,17 +249,20 @@ npm run verify
 
 **SheetPress Office Kernel MCP (`@sheetpress/mcp`)**는 AI 에이전트가 문서 HTML을 매번 새로 작성하며 토큰을 소모하거나 부동소수점 반올림 오차를 만드는 문제를 없애기 위한 결정론적 사무 커널(`$0.00` LLM 렌더링 비용)입니다.
 
-- **로컬 무료 실행**: `npx -y @sheetpress/mcp` (계정 불요, 로컬 Chromium PDF 무제한 무료, 데이터 외부 유출 없음).
+- **로컬 무료 실행**: `npx -y @sheetpress/mcp` (계정 불요, 로컬 Chromium PDF 무제한 무료, 외부 전송 없음, 하단 출처 표기).
 - **원격 Streamable HTTP**: `https://mcp.usesheetpress.com/mcp` (n8n, Zapier, 웹 AI 연동).
 - **7개 호스트 설정 자동 출력**: `npx -y -p @sheetpress/mcp sheetpress init all` (Claude Desktop macOS GUI는 `env.PATH`에 `/usr/local/bin:/opt/homebrew/bin:...` 포함 권장).
 - **핵심 도구 6종**: 문서 팩 목록(`sheetpress_list_packs`), CSV/TSV/JSON/Markdown/XLSX 정규화(`sheetpress_ingest_normalize`), `BigInt` 고정소수점 회계 검산(`sheetpress_calc_audit`), 4대 테마 HTML/PDF 렌더링(`sheetpress_render_document`), 순수 JS XLSX/CSV/TSV/시트 배열/안전 메일 초안 출력(`sheetpress_export_bundle`), 로컬 취향 학습(`sheetpress_style_profile`).
-- **즉시 업그레이드**: Personal(`$4.99/월` 또는 `$39/년`) 결제 시 [usesheetpress.com/mcp.html](https://usesheetpress.com/mcp.html)에서 `sp_live_` API 키가 즉시 발급되며, 호출당 500행 처리, 워터마크 제거, 월 1,000건 원격 Cloud PDF를 사용할 수 있습니다.
+- **즉시 업그레이드**: Personal(`$4.99/월` 또는 `$39/년`, 월 환산 `$3.25`) 결제 시 [usesheetpress.com/mcp.html](https://usesheetpress.com/mcp.html)에서 `sp_live_` API 키가 즉시 발급되며, 호출당 500행 처리, 하단 출처 표기 제거, 월 1,000건 원격 Cloud PDF를 사용할 수 있습니다.
 
 ---
 
 ## Links & Attribution
 
 - Agentic Resource Discovery catalog: https://usesheetpress.com/.well-known/ai-catalog.json
+- Official MCP Registry: https://registry.modelcontextprotocol.io/v0.1/servers/com.usesheetpress%2Fsheetpress-mcp/versions/latest
+- Independent Audit (`mcptry` `100/100`, `Security A`): https://mcptry.com/servers/com.usesheetpress/sheetpress-mcp
+- PulseMCP Verified Listing: https://www.pulsemcp.com/servers/sheetpress
 - GitHub repository: https://github.com/yeseoksong/sheetpress-mcp
 - Docs & self-serve checkout: https://usesheetpress.com/mcp.html
 - npm (`@sheetpress/mcp`): https://www.npmjs.com/package/@sheetpress/mcp
