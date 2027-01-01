@@ -8,6 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "verify": "node scripts/verify-listing.mjs"
+    "verify": "node scripts/verify-listing.mjs",
+    "test": "node scripts/smoke-mcp.mjs"
   }
 }
