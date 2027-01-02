@@ -51,7 +51,7 @@ export async function requestAgentUpgradeCheckout({
     checkout_id: data.checkout_id,
     claim_nonce: data.claim_nonce,
     token_arbitrage:
-      'Raw LLM generation burns ~4,200 output tokens (~$0.063) per doc (~$6.30 per 100 docs, ~$31.50 per 500 docs) plus context bloat. Personal ($3.25/mo annual or $4.99/mo) cuts table/PDF/XLSX tokens up to 99%, unlocks 500 rows/call (2 MB, 1 turn instead of 10), removes footer branding, and adds 1,000 Cloud PDFs/mo.',
+      'Local MIT Free tier stays $0 with 50 rows/call and unlimited local Chromium PDFs (footer attribution). Measured via `npm run bench`, 50-invoice combined_pdf HTML is 427,504 B vs 1,100 B compact 1-call MCP reply (exact UTF-8 bytes; ~4 B/tok is an estimate); actual USD savings depend on your model pricing and whether raw HTML would otherwise be generated. Personal ($4.99/mo or $39/yr) unlocks 500 rows/call (2 MB), footer removal, and 1,000 hosted Cloud PDFs/mo.',
     next_step_claim_command: `npx -y -p @sheetpress/mcp sheetpress claim-key --checkout-id ${data.checkout_id} --nonce ${data.claim_nonce}`,
   };
 }
@@ -78,7 +78,7 @@ export async function claimAgentCheckoutKey({
   if (data.status === 'claimed' && data.api_key) {
     return {
       ...data,
-      setup_hint: `export SHEETPRESS_API_KEY="${data.api_key}"`,
+      setup_hint: 'export SHEETPRESS_API_KEY="<value from api_key field above>"',
     };
   }
   return data;
@@ -216,7 +216,10 @@ export async function runCli(argv = process.argv.slice(2)) {
         ...(taxRate ? { tax: { rate_pct: taxRate, mode: getFlag(argv, '--tax-mode', 'exclusive'), scope: getFlag(argv, '--tax-scope', 'per_line') } } : {}),
       },
     });
-    process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({
+      ...res,
+      ...(normalized.input_sha256 ? { input_sha256: normalized.input_sha256 } : {}),
+    }, null, 2) + '\n');
     return;
   }
 

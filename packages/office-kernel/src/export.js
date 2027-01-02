@@ -75,6 +75,8 @@ export function exportBundle(input = {}) {
     }
   }
 
+  // Strip operational `__sp_*` metadata while intentionally preserving `__calc_*` audit columns
+  // (including `__calc_rounding_residual_micro`) so exported XLSX/CSV/TSV files keep the exact audit record.
   let headers = [];
   if (Array.isArray(input.headers) && input.headers.length > 0) {
     headers = input.headers.filter((h) => !String(h).startsWith('__sp_'));
@@ -89,14 +91,18 @@ export function exportBundle(input = {}) {
     headers = Array.from(seen);
   }
 
-  const safeRows = rows.map((row) => {
-    const out = {};
-    for (const h of headers) {
-      const cell = escapeSpreadsheetCell(row?.[h]);
-      out[h] = cell.text;
-    }
-    return out;
-  });
+  const needsSafeRows = targets.includes('csv') || targets.includes('tsv') || targets.includes('sheets_values');
+  const safeHeaders = needsSafeRows ? headers.map((h) => escapeSpreadsheetCell(h).text) : headers;
+  const safeRows = needsSafeRows
+    ? rows.map((row) => {
+        const out = {};
+        for (let idx = 0; idx < headers.length; idx++) {
+          const cell = escapeSpreadsheetCell(row?.[headers[idx]]);
+          out[safeHeaders[idx]] = cell.text;
+        }
+        return out;
+      })
+    : null;
 
   const csvBom = input.csv_bom !== false;
   const result = {
@@ -116,17 +122,17 @@ export function exportBundle(input = {}) {
   }
 
   if (targets.includes('csv')) {
-    result.csv = stringifyDelimited(headers, safeRows, ',', csvBom);
+    result.csv = stringifyDelimited(safeHeaders, safeRows, ',', csvBom);
   }
 
   if (targets.includes('tsv')) {
-    result.tsv = stringifyDelimited(headers, safeRows, '\t', csvBom);
+    result.tsv = stringifyDelimited(safeHeaders, safeRows, '\t', csvBom);
   }
 
   if (targets.includes('sheets_values')) {
-    const matrix = [headers.slice()];
+    const matrix = [safeHeaders.slice()];
     for (const sr of safeRows) {
-      matrix.push(headers.map((h) => sr[h] ?? ''));
+      matrix.push(safeHeaders.map((h) => sr[h] ?? ''));
     }
     result.sheets_values = matrix;
   }

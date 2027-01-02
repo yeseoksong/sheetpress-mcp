@@ -19,7 +19,9 @@
       "__calc_discount": "0.00",
       "__calc_subtotal": "301.00",
       "__calc_tax": "30.10",
-      "__calc_total": "331.10"
+      "__calc_total": "331.10",
+      "__calc_rounding_residual": "0.000000",
+      "__calc_rounding_residual_micro": "0"
     },
     {
       "Invoice No": "INV-2026-0102",
@@ -35,7 +37,9 @@
       "__calc_discount": "0.00",
       "__calc_subtotal": "420.00",
       "__calc_tax": "42.00",
-      "__calc_total": "462.00"
+      "__calc_total": "462.00",
+      "__calc_rounding_residual": "0.000000",
+      "__calc_rounding_residual_micro": "0"
     },
     {
       "Invoice No": "INV-2026-0103",
@@ -51,7 +55,9 @@
       "__calc_discount": "0.00",
       "__calc_subtotal": "225.75",
       "__calc_tax": "22.58",
-      "__calc_total": "248.33"
+      "__calc_total": "248.33",
+      "__calc_rounding_residual": "0.005000",
+      "__calc_rounding_residual_micro": "5000"
     }
   ],
   "totals": {
@@ -60,6 +66,22 @@
     "subtotal": "946.75",
     "tax": "94.68",
     "grand_total": "1041.43"
+  },
+  "rounding_residual": {
+    "scale_dp": 6,
+    "gross": "0.000000",
+    "discount": "0.000000",
+    "subtotal": "0.000000",
+    "tax": "0.005000",
+    "grand_total": "0.005000"
+  },
+  "rounding_residual_micro": {
+    "scale_dp": 6,
+    "gross": "0",
+    "discount": "0",
+    "subtotal": "0",
+    "tax": "5000",
+    "grand_total": "5000"
   },
   "aggregations": {},
   "rankings": [],
@@ -71,5 +93,6 @@
     "discrepancy_count": 0,
     "anomaly_count": 0,
     "duplicate_count": 0
-  }
+  },
+  "input_sha256": "d9cbc3a966fbf1d820a8429a478ee2525a341efa2d0e5ebbeec16e2eb761953b"
 }

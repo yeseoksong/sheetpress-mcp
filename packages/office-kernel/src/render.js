@@ -13,6 +13,10 @@ import {
 const HEADLESS_CSP_CONTENT = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;";
 const STRICT_NUMERIC_DISPLAY_RE = /^[$\u20AC\u00A3\u20A9\u00A5+\-]?[\d,]+(?:\.\d+)?%?$/;
 
+function isInternalDisplayKey(key) {
+  return key.startsWith('__sp_') || key.startsWith('__calc_rounding_residual');
+}
+
 export function escapeHtml(value) {
   return String(value === null || value === undefined ? '' : value)
     .replace(/&/g, '&amp;')
@@ -34,7 +38,7 @@ function sanitizeFileName(raw) {
 function findMappedEntry(rowMap, pack, fieldKey) {
   if (!rowMap || typeof rowMap !== 'object') return null;
   const aliases = pack?.header_aliases?.[fieldKey] || [];
-  const keys = Object.keys(rowMap);
+  const keys = Object.keys(rowMap).filter((k) => !isInternalDisplayKey(k));
   // Pass 1: exact case-insensitive match across all aliases before any substring fallback.
   for (const alias of aliases) {
     const aLower = alias.toLowerCase();
@@ -46,6 +50,7 @@ function findMappedEntry(rowMap, pack, fieldKey) {
     }
   }
   // Pass 2: token-safe match for short ASCII aliases (e.g. "no", "id"); substring for >=4 chars.
+  // Skip __calc_* keys during substring fallback so __calc_subtotal never shadows total/amount.
   for (const alias of aliases) {
     const aLower = alias.toLowerCase();
     const isShortAscii = /^[a-z0-9]{1,3}$/.test(aLower);
@@ -53,6 +58,7 @@ function findMappedEntry(rowMap, pack, fieldKey) {
       ? new RegExp(`(^|[^a-z0-9])${aLower}([^a-z0-9]|$)`)
       : null;
     for (const k of keys) {
+      if (k.startsWith('__calc_')) continue;
       const kLower = k.toLowerCase();
       const matched = tokenRe ? tokenRe.test(kLower) : (aLower.length >= 4 && kLower.includes(aLower));
       if (matched) {
@@ -60,6 +66,10 @@ function findMappedEntry(rowMap, pack, fieldKey) {
         if (v !== '' && v !== null && v !== undefined) return { key: k, value: String(v) };
       }
     }
+  }
+  if (fieldKey === 'amount' && Object.prototype.hasOwnProperty.call(rowMap, '__calc_total')) {
+    const v = rowMap.__calc_total;
+    if (v !== '' && v !== null && v !== undefined) return { key: '__calc_total', value: String(v) };
   }
   return null;
 }
@@ -130,7 +140,7 @@ function renderKeyValueRows(rowMap, pad, tokens, zebraTint, skipKeys = null) {
   let html = '';
   let idx = 0;
   for (const k of keys) {
-    if (k.startsWith('__sp_')) continue;
+    if (isInternalDisplayKey(k)) continue;
     if (skipKeys && skipKeys.has(k)) continue;
     const raw = rowMap[k];
     if (raw === '' || raw === null || raw === undefined) continue;
@@ -175,7 +185,7 @@ function renderBriefSection(brief, pad, tokens, primaryHex, zebraTint, scale, is
 
   let tableHtml = '';
   if (rows.length > 0) {
-    const cols = Object.keys(rows[0]).filter((c) => !c.startsWith('__sp_'));
+    const cols = Object.keys(rows[0]).filter((c) => !isInternalDisplayKey(c));
     const colAlign = {};
     for (const c of cols) {
       const nonEmpty = rows.map((r) => String(r[c] ?? '').trim()).filter((v) => v !== '');

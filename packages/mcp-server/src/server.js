@@ -284,12 +284,15 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       max_rows: ent.row_limit,
     });
     const mergedHeaders = Array.isArray(resolved.headers) ? [...resolved.headers] : [];
-    if (Array.isArray(res.computed_rows) && res.computed_rows[0] && typeof res.computed_rows[0] === 'object') {
+    if (Array.isArray(res.computed_rows) && res.computed_rows.length > 0) {
       const seen = new Set(mergedHeaders);
-      for (const k of Object.keys(res.computed_rows[0])) {
-        if (!seen.has(k)) {
-          seen.add(k);
-          mergedHeaders.push(k);
+      for (const r of res.computed_rows) {
+        if (!r || typeof r !== 'object') continue;
+        for (const k of Object.keys(r)) {
+          if (!seen.has(k)) {
+            seen.add(k);
+            mergedHeaders.push(k);
+          }
         }
       }
     }
@@ -304,6 +307,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
           currency: res.currency,
           totals: res.totals || null,
           rounding_residual: res.rounding_residual || null,
+          rounding_residual_micro: res.rounding_residual_micro || null,
           aggregations: res.aggregations || null,
           summary: res.summary || null,
         },

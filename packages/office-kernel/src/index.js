@@ -156,7 +156,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         compact: {
           type: 'boolean',
-          description: 'Return a ~160-token schema digest + dataset_ref handle instead of echoing all normalized_rows (saves ~99% context tokens).',
+          description: 'Return a concise schema digest and dataset_ref handle instead of echoing all normalized_rows into context.',
         },
         pack_id: {
           type: 'string',
@@ -188,7 +188,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
     name: 'sheetpress_calc_audit',
     title: 'Audit Spreadsheet and VAT Math',
     description:
-      'Zero-drift BigInt fixed-point accounting audit (line totals, discounts, exclusive/inclusive VAT, rounding_residual micro-unit proof, reconciliation, rankings, grades, stddev, IQR outliers, duplicates). Supports direct input_path (stdio --out-dir), 1-call raw_data, or dataset_ref handles; set compact=true to return totals, residuals, and anomalies only (~99% token savings).',
+      'Zero-drift BigInt fixed-point accounting audit (line totals, discounts, exclusive/inclusive VAT, rounding_residual display decimals and rounding_residual_micro exact signed micro-unit integer strings at scale_dp 6, reconciliation, rankings, grades, stddev, IQR outliers, duplicates, and input_sha256 provenance). Supports direct input_path (stdio --out-dir), 1-call raw_data, or dataset_ref handles; set compact=true to return totals, residuals, and anomalies without echoing clean rows.',
     annotations: Object.freeze({
       title: 'Audit Spreadsheet and VAT Math',
       readOnlyHint: false,
@@ -345,7 +345,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
     name: 'sheetpress_export_bundle',
     title: 'Export XLSX, CSV, Sheets Values, and Email Drafts',
     description:
-      'Export to pure-JS OOXML XLSX, BOM CSV/TSV, Google Sheets 2D values, and safe email drafts in 1 call (supports direct input_path in stdio --out-dir, dataset_ref, or raw_data + calc_rules to save ~99% context tokens; zero outbound sending).',
+      'Export to pure-JS OOXML XLSX, BOM CSV/TSV, Google Sheets 2D values, and safe email drafts in 1 call (supports direct input_path in stdio --out-dir, dataset_ref, or raw_data + calc_rules to keep exported files out of model context; zero outbound sending).',
     annotations: Object.freeze({
       title: 'Export XLSX, CSV, Sheets Values, and Email Drafts',
       readOnlyHint: false,

@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { createDatasetStore, calcAudit } from '../packages/office-kernel/src/index.js';
+import { createDatasetStore, calcAudit, formatMicroDecimal } from '../packages/office-kernel/src/index.js';
 import { dispatchLocalTool } from '../packages/mcp-server/src/server.js';
 
 const FREE_ENT = Object.freeze({
@@ -48,7 +48,29 @@ const PROMO_KEYS = Object.freeze([
   'instant_upgrade_url',
 ]);
 const PROMO_TEXT_RE = /sheetpress upgrade|usesheetpress\.com\/mcp\.html|\$4\.99/i;
+const SIGNED_INT_RE = /^-?(?:0|[1-9][0-9]*)$/;
+const RESIDUAL_FIELDS = Object.freeze(['gross', 'discount', 'subtotal', 'tax', 'grand_total']);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function assertResidualMicroParity(displayObj, microObj, label) {
+  assert.equal(displayObj?.scale_dp, 6, `missing rounding_residual.scale_dp for ${label}`);
+  assert.equal(microObj?.scale_dp, 6, `missing rounding_residual_micro.scale_dp for ${label}`);
+  for (const field of RESIDUAL_FIELDS) {
+    assert.equal(typeof microObj[field], 'string', `rounding_residual_micro.${field} must be a string for ${label}`);
+    assert.notEqual(microObj[field], '-0', `rounding_residual_micro.${field} must not be -0 for ${label}`);
+    assert.match(microObj[field], SIGNED_INT_RE, `non-canonical rounding_residual_micro.${field} for ${label}`);
+    assert.equal(
+      formatMicroDecimal(BigInt(microObj[field]), 6),
+      displayObj[field],
+      `rounding_residual_micro.${field} display mismatch for ${label}`
+    );
+  }
+  assert.equal(
+    BigInt(microObj.subtotal) + BigInt(microObj.tax),
+    BigInt(microObj.grand_total),
+    `rounding_residual_micro identity subtotal+tax=grand_total failed for ${label}`
+  );
+}
 
 function redactBenchError(err, tmpDir = '') {
   const code = typeof err?.code === 'string' && /^[A-Z0-9_]{2,40}$/.test(err.code)
@@ -213,6 +235,7 @@ async function runSingleBatch(outDir, { rows, ent, tag }) {
   assert.equal(rendered.input_sha256, ing.input_sha256, `input_sha256 mismatch on render for ${rows} rows`);
   assert.equal(exported.input_sha256, ing.input_sha256, `input_sha256 mismatch on export for ${rows} rows`);
   assert.equal(audit.rounding_residual?.scale_dp, 6, `missing rounding_residual.scale_dp for ${rows} rows`);
+  assertResidualMicroParity(audit.rounding_residual, audit.rounding_residual_micro, `${rows} rows`);
 
   return {
     rows,
@@ -230,6 +253,7 @@ async function runSingleBatch(outDir, { rows, ent, tag }) {
     promo_fields_present: promoPresent,
     bigint_totals: audit.totals,
     rounding_residual: audit.rounding_residual,
+    rounding_residual_micro: audit.rounding_residual_micro,
     js_float_control: jsFloat,
   };
 }
@@ -273,6 +297,12 @@ async function runOneCallInputPath(outDir, { rows, ent, refBatch }) {
   assert.equal(rendered.input_sha256, refBatch.input_sha256, `1-call input_sha256 mismatch for ${rows} rows`);
   assert.deepEqual(rendered.audit_summary?.totals, refBatch.bigint_totals, `1-call totals mismatch for ${rows} rows`);
   assert.deepEqual(rendered.audit_summary?.rounding_residual, refBatch.rounding_residual, `1-call rounding_residual mismatch for ${rows} rows`);
+  assert.deepEqual(rendered.audit_summary?.rounding_residual_micro, refBatch.rounding_residual_micro, `1-call rounding_residual_micro mismatch for ${rows} rows`);
+  assertResidualMicroParity(
+    rendered.audit_summary?.rounding_residual,
+    rendered.audit_summary?.rounding_residual_micro,
+    `1-call ${rows} rows`
+  );
   assert.ok(reductionPct >= 99.7, `expected 1-call reduction >= 99.7%, got ${reductionPct}%`);
 
   return {
@@ -318,11 +348,17 @@ export async function runBenchmark() {
     const drift500 = (Number(b500.js_float_control.grand_total) - Number(b500.bigint_totals.grand_total)).toFixed(2);
 
     assert.equal(halfCentAudit.totals.grand_total, '46.95', 'BigInt half-cent 3-line check');
+    assertResidualMicroParity(halfCentAudit.rounding_residual, halfCentAudit.rounding_residual_micro, 'half-cent 3-line');
+    assert.equal(halfCentAudit.rounding_residual_micro.grand_total, '15000', 'BigInt half-cent micro residual check');
+    for (let i = 0; i < 3; i++) {
+      assert.equal(halfCentAudit.computed_rows[i].__calc_rounding_residual_micro, '5000', `half-cent row ${i} micro residual check`);
+    }
     assert.equal(jsHalfCentSum, '46.92', 'JS float half-cent control check');
     assert.equal(b100.bigint_totals.grand_total, '15409.58', 'BigInt 100-row total check');
     assert.equal(b100.js_float_control.grand_total, '15409.60', 'JS float 100-row drift check');
     assert.equal(b500.bigint_totals.grand_total, '78407.87', 'BigInt 500-row total check');
     assert.equal(b500.js_float_control.grand_total, '78407.97', 'JS float 500-row drift check');
+    assert.equal(b50.html_bytes, 427504, '50-row clean HTML baseline must stay un-inflated at 427504 B');
 
     return {
       ok: true,
@@ -333,6 +369,8 @@ export async function runBenchmark() {
       float_drift: {
         half_cent_3line: {
           bigint_total: halfCentAudit.totals.grand_total,
+          rounding_residual: halfCentAudit.rounding_residual.grand_total,
+          rounding_residual_micro: halfCentAudit.rounding_residual_micro.grand_total,
           js_float_total: jsHalfCentSum,
           drift_usd: (Number(jsHalfCentSum) - Number(halfCentAudit.totals.grand_total)).toFixed(2),
         },
@@ -379,7 +417,11 @@ function formatTable(report) {
     `- 100 invoices (8.25% tax, 7.5% disc/3rd row): BigInt $${report.float_drift.batch_100.bigint_grand_total} vs JS float $${report.float_drift.batch_100.js_float_grand_total} (drift ${report.float_drift.batch_100.drift_usd})`,
     `- 500 invoices (8.25% tax, 7.5% disc/3rd row): BigInt $${report.float_drift.batch_500.bigint_grand_total} vs JS float $${report.float_drift.batch_500.js_float_grand_total} (drift ${report.float_drift.batch_500.drift_usd})`,
     '',
-    '[BENCH PASS] reply_bytes exact 0-byte match on all steps; 0 promotional fields on normal calls.'
+    'Micro-Unit Audit Record Proof (scale_dp=6, authoritative signed integer strings):',
+    `- Half-cent 3 lines: rounding_residual=${report.float_drift.half_cent_3line.rounding_residual}, rounding_residual_micro=${report.float_drift.half_cent_3line.rounding_residual_micro} (per-row 5000 x 3)`,
+    'Note: UTF-8 byte counts and BigInt micro-unit residuals are exact; ~4 UTF-8 bytes/token is an estimate.',
+    '',
+    '[BENCH PASS] reply_bytes exact 0-byte match on all steps; rounding_residual_micro exact parity; 0 promotional fields on normal calls.'
   );
   return lines.join('\n') + '\n';
 }

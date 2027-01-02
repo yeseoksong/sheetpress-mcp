@@ -1,6 +1,6 @@
 ---
 name: sheetpress-office-kernel
-description: Cut 99.79% (1-call, 50 invoices) to 99.94% (500-invoice batch) of invoice HTML context bytes ($0 LLM render cost) with 1-call input_path + calc_rules pipelines, pure-ESM input_sha256 provenance, exact BigInt VAT/accounting math with rounding_residual (scale_dp 6), pure-JS .xlsx export, editorial PDFs, and Zero-PII `sheetpress stats` via SheetPress MCP, OpenAPI 3.1, or CLI.
+description: Cut invoice HTML context bytes (99.74% at 50-row 1-call, 99.28%–99.92% 3-step measured via `npm run bench`) with 1-call `input_path + calc_rules` pipelines, pure-ESM `input_sha256` provenance, exact BigInt VAT/accounting math with `rounding_residual_micro` signed integer audit records and `rounding_residual` display decimals (scale_dp 6), pure-JS .xlsx export, editorial print-ready PDFs, and Zero-PII `sheetpress stats` via SheetPress MCP, OpenAPI 3.1, or CLI.
 ---
 
 # SheetPress Office Kernel — Minimal-Token Deterministic Engine for AI Agents
@@ -11,20 +11,20 @@ Use SheetPress for deterministic tabular processing, accounting audits, XLSX exp
 
 | Workflow (`combined_pdf` · Plan Scope) | Written HTML on Disk | Actual MCP Reply | Est. Context Reduction |
 | :--- | ---: | ---: | ---: |
-| 50 invoices — 1-call `input_path + calc_rules` (Free) | `454,821 B` (`~113,705` tok) | **`972 B`** (`~243` tok) | **`99.79%`** (`14.0 ms`) |
-| 50 invoices — 3-step (Free single batch) | `454,821 B` (`~113,705` tok) | **`2,812 B`** (`~703` tok) | **`99.38%`** (`24.2 ms` incl. `.xlsx`) |
-| 100 invoices — 3-step (Personal single batch) | `883,574 B` (`~220,894` tok) | **`2,841 B`** (`~710` tok) | **`99.68%`** (`26.4 ms` incl. `.xlsx`) |
-| 500 invoices — 3-step (Personal single batch) | `4,417,224 B` (`~1,104,306` tok) | **`2,851 B`** (`~713` tok) | **`99.94%`** (`58.7 ms` incl. `.xlsx`) |
+| 50 invoices — 1-call `input_path + calc_rules` (Free) | `427,504 B` (`~106,876` tok) | **`1,100 B`** (`~275` tok) | **`99.74%`** (`14.9 ms`) |
+| 50 invoices — 3-step (Free single batch) | `427,504 B` (`~106,876` tok) | **`3,067 B`** (`~767` tok) | **`99.28%`** (`26.9 ms` incl. `.xlsx`) |
+| 100 invoices — 3-step (Personal single batch) | `828,941 B` (`~207,235` tok) | **`3,093 B`** (`~773` tok) | **`99.63%`** (`27.6 ms` incl. `.xlsx`) |
+| 500 invoices — 3-step (Personal single batch) | `4,144,052 B` (`~1,036,013` tok) | **`3,116 B`** (`~779` tok) | **`99.92%`** (`75.1 ms` incl. `.xlsx`) |
 
-- **Same-order IEEE-754 float drift vs. `BigInt`**: half-cent 3 lines `$46.95` vs `$46.92` (`-$0.03`), 100 rows `$15,409.58` vs `$15,409.60` (`+$0.02`), 500 rows `$78,407.87` vs `$78,407.97` (`+$0.10`).
-- **Tiers**: Free (`npx -y @sheetpress/mcp`, `$0`, `50` rows/call, unlimited local Chromium PDFs with footer); Personal (`$3.25/mo` annual or `$4.99/mo`, `500` rows/call in 1 batch, footer removed, `1,000` remote Cloud PDFs/mo).
+- **Same-order IEEE-754 float drift vs. `BigInt`**: half-cent 3 lines `$46.95` vs `$46.92` (`-$0.03`, `rounding_residual_micro.grand_total: "15000"`), 100 rows `$15,409.58` vs `$15,409.60` (`+$0.02`), 500 rows `$78,407.87` vs `$78,407.97` (`+$0.10`).
+- **Tiers & honesty note**: Free (`npx -y @sheetpress/mcp`, `$0`, `50` rows/call, unlimited local Chromium PDFs with footer — zero lock-in, zero account). Personal (`$3.25/mo` annual or `$4.99/mo`, `500` rows/call in 1 batch, footer removed, `1,000` hosted Cloud PDFs/mo). UTF-8 bytes and `BigInt` micro-unit residuals are exact; `~4 B/tok` is an estimate.
 
 ## 2. Four Minimal-Token & Audit-Proof Primitives
 
 1. **1-Call Local File Pipeline (`input_path` + `calc_rules`)**: On local stdio with `--out-dir` pinned, pass `input_path` directly to `sheetpress_ingest_normalize`, `sheetpress_calc_audit`, `sheetpress_render_document`, or `sheetpress_export_bundle` (mutually exclusive with inline data/handles; rejected on remote HTTP with `400 E_INVALID_INPUT`). Reduces file-based workflows from `3-4` turns to `1-2` turns.
 2. **`dataset_ref` + Remote 1-Call `raw_data`**: Keep raw rows out of context via ephemeral 15-minute `dataset_ref` handles across `ingest -> audit -> render -> export`, or send inline `raw_data`/`raw_format` straight to `calc_audit`, `render_document`, or `export_bundle` with `compact: true`.
-3. **Zero-Re-Read Proof (`input_sha256` + `rounding_residual`)**: Pure-ESM synchronous FIPS 180-4 `sha256Hex` (zero `node:*` imports; identical hash across base64 and `Uint8Array` `.xlsx` bytes) propagates `input_sha256` end-to-end. `calc_audit` exposes exact `BigInt` micro-unit (`scale_dp: 6`) `rounding_residual` (`rounded - unrounded_micro`) on totals and per-row `__calc_rounding_residual` without changing rounded ledger figures.
-4. **9 EN/KO Packs, 4 Anti-AI-Slop Themes & Local Stats**: `invoice`, `quote`, `receipt`, `certificate`, `score_report`, `event_ticket`, `formal_letter`, `executive_brief`, and `row_summary`; themes `classic`, `modern`, `futuristic`, `minimal`. Track cumulative Zero-PII savings locally via `sheetpress stats [--json|--reset|--stats-path <path>]` (`0600` atomic write, numeric aggregates and tool counts only; disable via `SHEETPRESS_DISABLE_STATS=1`).
+3. **Zero-Re-Read Proof (`input_sha256` + `rounding_residual_micro` + `rounding_residual`)**: Pure-ESM synchronous FIPS 180-4 `sha256Hex` (zero `node:*` imports; identical hash across base64 and `Uint8Array` `.xlsx` bytes) propagates `input_sha256` end-to-end. `calc_audit` exposes exact `BigInt` micro-unit (`scale_dp: 6`) `rounding_residual_micro` (canonical signed integer strings — authoritative for diffs) and `rounding_residual` (display decimal strings) plus per-row `__calc_rounding_residual_micro` / `__calc_rounding_residual`, without changing rounded ledger totals. Rendered HTML/PDF omits `__sp_*` and `__calc_rounding_residual*`; spreadsheets strip `__sp_*` and keep `__calc_*` audit columns.
+4. **9 EN/KO Packs, 4 Editorial Print-Ready Themes & Local Stats**: `invoice`, `quote`, `receipt`, `certificate`, `score_report`, `event_ticket`, `formal_letter`, `executive_brief`, and `row_summary`; themes `classic`, `modern`, `futuristic`, `minimal`. Track cumulative Zero-PII savings locally via `sheetpress stats [--json|--reset|--stats-path <path>]` (`0600` atomic write, numeric aggregates and tool counts only; disable via `SHEETPRESS_DISABLE_STATS=1`).
 
 ## 3. Connect Any AI Model (MCP, OpenAPI 3.1, or CLI)
 

@@ -58,7 +58,7 @@ export const MCP_PROMPTS = Object.freeze([
 
 const PROMPT_BUILDERS = Object.freeze({
   'audit-and-invoice': (a) => ({
-    description: 'Zero-drift BigInt audit + deterministic invoice rendering workflow.',
+    description: 'Exact BigInt audit + deterministic invoice rendering workflow.',
     text:
       `Use SheetPress to audit and invoice the provided data with minimal context tokens. ` +
       `Prefer a 1-call sheetpress_render_document(pack_id="invoice", raw_data=..., calc_rules={currency:"${a.currency || 'USD'}",tax:{rate_pct:"${a.tax_rate_pct || '10'}",mode:"exclusive"}}, theme="${a.theme || 'auto'}", compact=true), ` +
@@ -139,10 +139,11 @@ export const MCP_RESOURCES = Object.freeze([
     description: 'Supported themes, densities, typography scales, and deterministic feedback knobs.',
     mimeType: 'application/json',
   }),
+  // URI intentionally frozen (`token-saving-guide`) for existing MCP client compatibility.
   Object.freeze({
     uri: 'sheetpress://pipeline/token-saving-guide',
-    name: 'SheetPress 99% Token-Saving Pipeline Guide',
-    description: 'Concise playbook for 1-call raw_data + calc_rules pipelines, dataset_ref handles, and compact=true.',
+    name: 'SheetPress Minimal-Context Pipeline Guide',
+    description: 'Concise playbook for 1-call raw_data + calc_rules pipelines, dataset_ref handles, compact=true, and audit provenance.',
     mimeType: 'text/markdown',
   }),
   Object.freeze({
@@ -191,17 +192,19 @@ export function readMcpResource(uri) {
   }
   if (uri === 'sheetpress://pipeline/token-saving-guide') {
     const guide = [
-      '# SheetPress 99% Token-Saving Pipeline Guide',
+      '# SheetPress Minimal-Context Pipeline Guide',
       '',
       '1. **1-Call Stateless Pipeline (Lowest latency & safest fallback)**:',
       '   Pass `raw_data` + optional `calc_rules` directly to `sheetpress_render_document` or `sheetpress_export_bundle` with `compact: true`.',
-      '2. **Multi-Step Zero-Context Pipeline**:',
-      '   `sheetpress_ingest_normalize(compact: true)` -> returns `dataset_ref` (~160 tokens).',
+      '2. **Multi-Step Zero-Echo Pipeline**:',
+      '   `sheetpress_ingest_normalize(compact: true)` -> returns `dataset_ref` digest.',
       '   Pass `dataset_ref` to `sheetpress_calc_audit(compact: true)` -> `sheetpress_render_document(compact: true)` or `sheetpress_export_bundle`.',
       '3. **Expiry Recovery (`E_DATASET_EXPIRED`)**:',
       '   Remote `dataset_ref` handles live strictly in ephemeral RAM (15-min TTL, zero DB/disk storage). On `E_DATASET_EXPIRED`, retry in 1 call with `raw_data` (+ `calc_rules`).',
       '4. **Local File Mode (`@sheetpress/mcp`)**:',
       '   Start with `--out-dir <dir>` and pass `input_path` + `write_to_disk: true` + `compact: true` so neither raw rows nor rendered HTML/PDF bloat context.',
+      '5. **Audit Verification Without Re-Reading Rows**:',
+      '   Check `input_sha256` alongside `rounding_residual_micro` (exact signed `10^-6` integer strings; authoritative for diffs) and `rounding_residual` (display decimal strings).',
     ].join('\n');
     return {
       contents: [

@@ -192,18 +192,17 @@ function boundCompactSampleRow(row) {
   if (!row || typeof row !== 'object') return null;
   const truncated = truncateCompactValue(row, 0);
   if (utf8ByteLength(truncated) <= COMPACT_SAMPLE_MAX_BYTES) return truncated;
+  const markerReserve = utf8ByteLength(',"__truncated":true');
   const compact = {};
-  let running = 2;
   for (const [k, v] of Object.entries(truncated)) {
-    const entryBytes = utf8ByteLength(k) + utf8ByteLength(v) + 6;
-    if (running + entryBytes > COMPACT_SAMPLE_MAX_BYTES) {
+    compact[k] = v;
+    if (utf8ByteLength(compact) + markerReserve > COMPACT_SAMPLE_MAX_BYTES) {
+      delete compact[k];
       compact.__truncated = true;
       break;
     }
-    compact[k] = v;
-    running += entryBytes;
   }
-  return compact;
+  return utf8ByteLength(compact) <= COMPACT_SAMPLE_MAX_BYTES ? compact : { __truncated: true };
 }
 
 export function estimateTokenEconomics({
@@ -323,9 +322,9 @@ export function finalizeTokenEconomics(payload) {
 export function buildFreeTierLimitHint(baseMessage = '') {
   const prefix = baseMessage ? `${baseMessage} ` : '';
   return (
-    `${prefix}Splitting batches burns extra agent turns & context tokens. ` +
-    'Upgrade to Personal ($4.99/mo or $39/yr = $3.25/mo; breaks even in ~80 docs) for 500 rows/call (2 MB) + branding removal: ' +
-    `run "${INSTANT_UPGRADE_CLI}" or visit ${INSTANT_UPGRADE_URL}`
+    `${prefix}Free tier processes up to 50 rows/call (256 KB) locally at $0 with unlimited local Chromium PDFs, so you can split inputs into 50-row batches. ` +
+    'If you want 500 rows/call (2 MB), footer attribution removal, and 1,000 hosted Cloud PDFs/mo, Personal is $4.99/mo or $39/yr: ' +
+    `run "${INSTANT_UPGRADE_CLI}" or see ${INSTANT_UPGRADE_URL}`
   );
 }
 
@@ -367,6 +366,7 @@ export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free', input
     row_count: auditRes?.summary?.row_count ?? rows.length,
     totals: auditRes?.totals || null,
     rounding_residual: auditRes?.rounding_residual || null,
+    rounding_residual_micro: auditRes?.rounding_residual_micro || null,
     aggregations: auditRes?.aggregations || null,
     rankings: (auditRes?.rankings || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
     discrepancies: (auditRes?.discrepancies || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
@@ -495,13 +495,16 @@ export function resolvePipelineRows({
       max_rows: maxRows,
     });
     rows = audit.computed_rows;
-    if (!Array.isArray(rawArgs.headers) && Array.isArray(rows) && rows[0] && typeof rows[0] === 'object') {
+    if (!Array.isArray(rawArgs.headers) && Array.isArray(rows) && rows.length > 0) {
       const mergedHeaders = Array.isArray(headers) ? [...headers] : [];
       const seen = new Set(mergedHeaders);
-      for (const k of Object.keys(rows[0])) {
-        if (!seen.has(k)) {
-          seen.add(k);
-          mergedHeaders.push(k);
+      for (const r of rows) {
+        if (!r || typeof r !== 'object') continue;
+        for (const k of Object.keys(r)) {
+          if (!seen.has(k)) {
+            seen.add(k);
+            mergedHeaders.push(k);
+          }
         }
       }
       headers = mergedHeaders;
@@ -510,6 +513,7 @@ export function resolvePipelineRows({
       currency: audit.currency,
       totals: audit.totals || null,
       rounding_residual: audit.rounding_residual || null,
+      rounding_residual_micro: audit.rounding_residual_micro || null,
       aggregations: audit.aggregations || null,
       summary: audit.summary || null,
     };
@@ -590,7 +594,7 @@ export function buildOpenApiSpec({ serverVersion = '1.0.2', toolDefs = [] } = {}
       title: 'SheetPress Office Kernel API',
       version: serverVersion,
       description:
-        '99% token-saving deterministic office engine for Claude, Grok, Qwen, Kimi, Gemini, and GPT: zero-context dataset_ref handles, 1-call raw_data + calc_rules pipeline, exact BigInt VAT/accounting audit, 9 EN/KO packs, 4 editorial themes, and pure-JS XLSX/HTML/PDF. Free tier supports 50 rows/call; Personal ($4.99/mo or $39/yr) unlocks 500 rows/call and 1,000 Cloud PDFs/mo via POST https://api.usesheetpress.com/v1/public/checkout.',
+        'Deterministic MIT office kernel for AI agents (MCP and REST): zero-context dataset_ref handles, 1-call raw_data + calc_rules pipelines, exact BigInt micro-unit VAT/accounting audit with input_sha256 provenance and rounding_residual_micro integer audit records (scale_dp 6), 9 EN/KO document packs, 4 editorial themes, and pure-JS XLSX/HTML/PDF. Free supports 50 rows/call; Personal ($4.99/mo or $39/yr) unlocks 500 rows/call, footer removal, and 1,000 hosted Cloud PDFs/mo. Docs: https://usesheetpress.com/mcp.html',
       contact: {
         name: 'SheetPress Support',
         url: 'https://usesheetpress.com/support.html',
