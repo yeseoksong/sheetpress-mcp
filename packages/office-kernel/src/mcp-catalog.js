@@ -205,6 +205,8 @@ export function readMcpResource(uri) {
       '   Start with `--out-dir <dir>` and pass `input_path` + `write_to_disk: true` + `compact: true` so neither raw rows nor rendered HTML/PDF bloat context.',
       '5. **Audit Verification Without Re-Reading Rows**:',
       '   Check `input_sha256` alongside `rounding_residual_micro` (exact signed `10^-6` integer strings; authoritative for diffs) and `rounding_residual` (display decimal strings).',
+      '6. **In-Kernel Filtering, Exception Reports, Multi-Line Rollups & Multi-Sheet XLSX**:',
+      '   Inside `rules` or `calc_rules`, use `where` (declarative `BigInt`/string predicates), `filter_rows: "exceptions"` (narrows output to flagged rows while keeping full-cohort totals and IQR fences), `select_fields` (`include_calc_columns: false` for clean business exports), `rollup_by` (rolls N line items into M multi-line invoices and M email drafts), and `sheet_name` (targets a specific tab from `sheet_names` in multi-sheet `.xlsx` workbooks).',
     ].join('\n');
     return {
       contents: [

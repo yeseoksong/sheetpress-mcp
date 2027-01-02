@@ -372,6 +372,371 @@ const EXPECTED_TOTAL_KEYS = Object.freeze(['gross', 'discount', 'subtotal', 'tax
 const REGIME_ROUNDING_MODES = Object.freeze(['half_away_from_zero', 'half_even', 'floor', 'ceil']);
 const REGIME_DISCOUNT_ORDERS = Object.freeze(['pct_then_fixed', 'fixed_then_pct']);
 const MAX_GROUP_BY_COLUMNS = 4;
+const MAX_WHERE_CLAUSES = 16;
+const MAX_WHERE_SET_ITEMS = 100;
+const MAX_SELECT_FIELDS = 64;
+const MAX_ROLLUP_LINE_ITEMS = 100;
+const ALLOWED_WHERE_KEYS = new Set(['field', 'op', 'value', 'case_sensitive']);
+const NUMERIC_WHERE_OPS = new Set(['gt', 'gte', 'lt', 'lte', 'num_eq', 'num_neq', 'between']);
+const STRING_WHERE_OPS = new Set(['eq', 'neq', 'in', 'not_in', 'contains', 'starts_with', 'is_empty', 'not_empty']);
+const FILTER_ROWS_MODES = new Set(['all', 'discrepancies', 'anomalies', 'duplicates', 'exceptions']);
+
+function assertScalarFilterValue(v, label) {
+  if (v === null || v === undefined || typeof v === 'object') {
+    throw new SheetPressError('E_INVALID_INPUT', { error: `${label} must be a scalar string, number, or boolean.` });
+  }
+}
+
+function assertNumericScalarValue(v, label) {
+  if (v === null || v === undefined || typeof v === 'boolean' || typeof v === 'object' || String(v).trim() === '') {
+    throw new SheetPressError('E_INVALID_INPUT', { error: `${label} must be a non-empty numeric value.` });
+  }
+}
+
+function compileWhereClauses(rawWhere, parseOpts) {
+  if (!Array.isArray(rawWhere) || rawWhere.length === 0 || rawWhere.length > MAX_WHERE_CLAUSES) {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: `rules.where must be a non-empty array of 1..${MAX_WHERE_CLAUSES} predicate clauses.`,
+    });
+  }
+  return rawWhere.map((clause, idx) => {
+    if (!isPlainObject(clause)) {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `rules.where[${idx}] must be a plain object.` });
+    }
+    for (const k of Object.keys(clause)) {
+      if (!ALLOWED_WHERE_KEYS.has(k)) {
+        throw new SheetPressError('E_INVALID_INPUT', { error: `Unknown rules.where[${idx}] key: "${k}".` });
+      }
+    }
+    if (typeof clause.field !== 'string' || !clause.field.trim()) {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `rules.where[${idx}].field must be a non-empty string.` });
+    }
+    const fieldNorm = normHeaderKey(clause.field);
+    if (!fieldNorm) {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `rules.where[${idx}].field is invalid.` });
+    }
+    const op = typeof clause.op === 'string' ? clause.op.trim() : '';
+    if (!NUMERIC_WHERE_OPS.has(op) && !STRING_WHERE_OPS.has(op)) {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `Unsupported rules.where[${idx}].op: "${clause.op}".` });
+    }
+    if (clause.case_sensitive !== undefined && typeof clause.case_sensitive !== 'boolean') {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `rules.where[${idx}].case_sensitive must be a boolean.` });
+    }
+    const colSpec = { label: clause.field, norm: fieldNorm };
+
+    if (op === 'is_empty' || op === 'not_empty') {
+      if (clause.value !== undefined) {
+        throw new SheetPressError('E_INVALID_INPUT', {
+          error: `rules.where[${idx}].value must be omitted for "${op}".`,
+        });
+      }
+      return { colSpec, op };
+    }
+
+    if (NUMERIC_WHERE_OPS.has(op)) {
+      if (op === 'between') {
+        if (!Array.isArray(clause.value) || clause.value.length !== 2) {
+          throw new SheetPressError('E_INVALID_INPUT', {
+            error: `rules.where[${idx}].value for "between" must be a [min, max] pair.`,
+          });
+        }
+        assertNumericScalarValue(clause.value[0], `rules.where[${idx}].value[0]`);
+        assertNumericScalarValue(clause.value[1], `rules.where[${idx}].value[1]`);
+        const minMicro = parseMicroDecimal(clause.value[0], parseOpts);
+        const maxMicro = parseMicroDecimal(clause.value[1], parseOpts);
+        if (minMicro > maxMicro) {
+          throw new SheetPressError('E_INVALID_INPUT', {
+            error: `rules.where[${idx}] "between" min must be <= max.`,
+          });
+        }
+        return { colSpec, op, isNumeric: true, minMicro, maxMicro };
+      }
+      assertNumericScalarValue(clause.value, `rules.where[${idx}].value`);
+      const targetMicro = parseMicroDecimal(clause.value, parseOpts);
+      return { colSpec, op, isNumeric: true, targetMicro };
+    }
+
+    const defaultCaseSensitive = !(op === 'contains' || op === 'starts_with');
+    const caseSensitive = clause.case_sensitive ?? defaultCaseSensitive;
+    const normStr = (v, trimVal) => {
+      const base = trimVal ? String(v).normalize('NFC').trim() : String(v).normalize('NFC');
+      return caseSensitive ? base : base.toLowerCase();
+    };
+
+    if (op === 'in' || op === 'not_in') {
+      if (!Array.isArray(clause.value) || clause.value.length === 0 || clause.value.length > MAX_WHERE_SET_ITEMS) {
+        throw new SheetPressError('E_INVALID_INPUT', {
+          error: `rules.where[${idx}].value for "${op}" must be an array of 1..${MAX_WHERE_SET_ITEMS} scalars.`,
+        });
+      }
+      const set = new Set();
+      for (const item of clause.value) {
+        assertScalarFilterValue(item, `rules.where[${idx}].value item`);
+        set.add(normStr(item, true));
+      }
+      return { colSpec, op, caseSensitive, valueSet: set };
+    }
+
+    assertScalarFilterValue(clause.value, `rules.where[${idx}].value`);
+    if (op === 'contains' || op === 'starts_with') {
+      const needle = normStr(clause.value, false);
+      if (needle.length === 0) {
+        throw new SheetPressError('E_INVALID_INPUT', {
+          error: `rules.where[${idx}].value for "${op}" must not be empty.`,
+        });
+      }
+      return { colSpec, op, caseSensitive, needle };
+    }
+    return { colSpec, op, caseSensitive, targetText: normStr(clause.value, true) };
+  });
+}
+
+function resolveRawCellForSpec(row, colSpec, rowNormCache) {
+  if (Object.prototype.hasOwnProperty.call(row, colSpec.label)) {
+    const direct = row[colSpec.label];
+    if (direct !== null && direct !== undefined && String(direct).trim() !== '') {
+      return direct;
+    }
+  }
+  if (!rowNormCache.map) rowNormCache.map = buildRowNormIndex(row);
+  const hit = rowNormCache.map.get(colSpec.norm);
+  if (hit && hit.val !== null && hit.val !== undefined) {
+    return hit.val;
+  }
+  return null;
+}
+
+function matchesWhereClauses(row, compiledClauses, rowNormCache, parseOpts) {
+  for (const c of compiledClauses) {
+    const raw = resolveRawCellForSpec(row, c.colSpec, rowNormCache);
+    const strTrim = raw === null ? '' : String(raw).normalize('NFC').trim();
+    if (c.op === 'is_empty') {
+      if (strTrim !== '') return false;
+      continue;
+    }
+    if (c.op === 'not_empty') {
+      if (strTrim === '') return false;
+      continue;
+    }
+    if (c.isNumeric) {
+      if (strTrim === '') return false;
+      let valMicro;
+      try {
+        valMicro = parseMicroDecimal(raw, parseOpts);
+      } catch (err) {
+        if (parseOpts.strict) throw err;
+        return false;
+      }
+      if (c.op === 'gt' && !(valMicro > c.targetMicro)) return false;
+      if (c.op === 'gte' && !(valMicro >= c.targetMicro)) return false;
+      if (c.op === 'lt' && !(valMicro < c.targetMicro)) return false;
+      if (c.op === 'lte' && !(valMicro <= c.targetMicro)) return false;
+      if (c.op === 'num_eq' && !(valMicro === c.targetMicro)) return false;
+      if (c.op === 'num_neq' && !(valMicro !== c.targetMicro)) return false;
+      if (c.op === 'between' && !(valMicro >= c.minMicro && valMicro <= c.maxMicro)) return false;
+      continue;
+    }
+    const cmpTrim = c.caseSensitive ? strTrim : strTrim.toLowerCase();
+    if (c.op === 'eq' && cmpTrim !== c.targetText) return false;
+    if (c.op === 'neq' && cmpTrim === c.targetText) return false;
+    if (c.op === 'in' && !c.valueSet.has(cmpTrim)) return false;
+    if (c.op === 'not_in' && c.valueSet.has(cmpTrim)) return false;
+    if (c.op === 'contains' || c.op === 'starts_with') {
+      const fullNorm = raw === null ? '' : String(raw).normalize('NFC');
+      const hay = c.caseSensitive ? fullNorm : fullNorm.toLowerCase();
+      if (c.op === 'contains' && !hay.includes(c.needle)) return false;
+      if (c.op === 'starts_with' && !hay.startsWith(c.needle)) return false;
+    }
+  }
+  return true;
+}
+
+function normalizeSelectFields(rawSelect) {
+  if (!Array.isArray(rawSelect) || rawSelect.length === 0 || rawSelect.length > MAX_SELECT_FIELDS) {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: `rules.select_fields must be a non-empty array of 1..${MAX_SELECT_FIELDS} column names.`,
+    });
+  }
+  const seen = new Set();
+  const specs = [];
+  for (const col of rawSelect) {
+    if (typeof col !== 'string' || !col.trim()) {
+      throw new SheetPressError('E_INVALID_INPUT', { error: 'rules.select_fields items must be non-empty strings.' });
+    }
+    const norm = normHeaderKey(col);
+    if (!norm || seen.has(norm)) {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `Duplicate or invalid select_fields column: "${col}".` });
+    }
+    seen.add(norm);
+    specs.push({ label: col, norm });
+  }
+  return specs;
+}
+
+function applyFieldProjection(rowsToProject, selectSpecs, includeCalcColumns) {
+  if (!selectSpecs && includeCalcColumns) return rowsToProject;
+  return rowsToProject.map((row) => {
+    if (!selectSpecs) {
+      const out = {};
+      for (const [k, v] of Object.entries(row)) {
+        if (!k.startsWith('__calc_')) out[k] = v;
+      }
+      return out;
+    }
+    const cache = { map: null };
+    const out = {};
+    for (const spec of selectSpecs) {
+      if (Object.prototype.hasOwnProperty.call(row, spec.label)) {
+        out[spec.label] = row[spec.label] ?? '';
+      } else {
+        const hit = resolveRawCellForSpec(row, spec, cache);
+        out[spec.label] = hit === null ? '' : hit;
+      }
+    }
+    for (const [k, v] of Object.entries(row)) {
+      if (k.startsWith('__sp_')) {
+        out[k] = v;
+      } else if (includeCalcColumns && k.startsWith('__calc_')) {
+        out[k] = v;
+      }
+    }
+    return out;
+  });
+}
+
+function buildRolledUpMasterRows({
+  rollupSpecs,
+  rollupGroups,
+  cleanRows,
+  computedRows,
+  rowNormCaches,
+  lineCalcs,
+  lineFields,
+  currency,
+  dp,
+  hasLineAllocation,
+}) {
+  const keyNormSet = new Set(rollupSpecs.map((s) => s.norm));
+  const lineMathNormSet = new Set();
+  if (lineFields) {
+    for (const col of Object.values(lineFields)) {
+      if (typeof col === 'string' && col.trim()) {
+        lineMathNormSet.add(normHeaderKey(col));
+      }
+    }
+  }
+  for (const alias of [
+    ...LINE_FIELD_ALIASES.qty,
+    ...LINE_FIELD_ALIASES.unit_price,
+    ...LINE_FIELD_ALIASES.discount_pct,
+    ...LINE_FIELD_ALIASES.discount_fixed,
+  ]) {
+    lineMathNormSet.add(normHeaderKey(alias));
+  }
+
+  const bucketsByMapKey = new Map();
+  for (let i = 0; i < cleanRows.length; i++) {
+    const tuple = rollupSpecs.map((spec) => resolveGroupCellString(cleanRows[i], spec, rowNormCaches[i]));
+    const mapKey = JSON.stringify(tuple);
+    let list = bucketsByMapKey.get(mapKey);
+    if (!list) {
+      list = [];
+      bucketsByMapKey.set(mapKey, list);
+    }
+    list.push(i);
+  }
+
+  return rollupGroups.map((group) => {
+    const tuple = rollupSpecs.map((spec) => group.key[spec.label] ?? '');
+    const indices = bucketsByMapKey.get(JSON.stringify(tuple)) || [];
+    const master = {};
+    for (let c = 0; c < rollupSpecs.length; c++) {
+      master[rollupSpecs[c].label] = tuple[c];
+    }
+
+    // Collect candidate descriptive columns in deterministic first-seen order
+    const candidateCols = [];
+    const seenCols = new Set();
+    for (const idx of indices) {
+      const r = cleanRows[idx];
+      for (const k of Object.keys(r)) {
+        if (k.startsWith('__sp_') || k.startsWith('__calc_')) continue;
+        const kn = normHeaderKey(k);
+        if (!kn || keyNormSet.has(kn) || seenCols.has(k)) continue;
+        if (indices.length > 1 && lineMathNormSet.has(kn)) continue;
+        seenCols.add(k);
+        candidateCols.push(k);
+      }
+    }
+
+    for (const col of candidateCols) {
+      if (indices.length === 1) {
+        master[col] = cleanRows[indices[0]][col];
+        continue;
+      }
+      let uniformVal = null;
+      let conflict = false;
+      for (const idx of indices) {
+        const raw = cleanRows[idx][col];
+        const trimmed = raw === null || raw === undefined ? '' : String(raw).normalize('NFC').trim();
+        if (!trimmed) continue;
+        if (uniformVal === null) {
+          uniformVal = trimmed;
+        } else if (uniformVal !== trimmed) {
+          conflict = true;
+          break;
+        }
+      }
+      if (!conflict && uniformVal !== null) {
+        master[col] = uniformVal;
+      }
+    }
+
+    master.__calc_line_count = group.row_count;
+    master.__calc_gross = group.totals.gross;
+    master.__calc_discount = group.totals.discount;
+    master.__calc_subtotal = group.totals.subtotal;
+    master.__calc_tax = group.totals.tax;
+    master.__calc_total = group.totals.grand_total;
+    master.__calc_rounding_residual = formatMicroDecimal(BigInt(group.rounding_residual_micro.grand_total), MICRO_DP);
+    master.__calc_rounding_residual_micro = group.rounding_residual_micro.grand_total;
+    if (hasLineAllocation && group.allocated_totals) {
+      master.__calc_allocated_subtotal = group.allocated_totals.subtotal;
+      master.__calc_allocated_tax = group.allocated_totals.tax;
+      master.__calc_allocated_total = group.allocated_totals.grand_total;
+    }
+
+    const lineItems = [];
+    const cap = Math.min(indices.length, MAX_ROLLUP_LINE_ITEMS);
+    for (let p = 0; p < cap; p++) {
+      const idx = indices[p];
+      const src = cleanRows[idx];
+      const calcRow = computedRows[idx];
+      const item = {};
+      for (const [k, v] of Object.entries(src)) {
+        if (!k.startsWith('__sp_') && !k.startsWith('__calc_')) item[k] = v;
+      }
+      if (lineCalcs[idx]) {
+        item.__calc_subtotal = calcRow.__calc_subtotal;
+        item.__calc_tax = calcRow.__calc_tax;
+        item.__calc_total = calcRow.__calc_allocated_total ?? calcRow.__calc_total;
+      }
+      lineItems.push(item);
+    }
+
+    master.__sp_line_items = lineItems;
+    master.__sp_rollup_meta = {
+      group_keys: rollupSpecs.map((s) => s.label),
+      line_count: group.row_count,
+      truncated_lines: Math.max(0, indices.length - cap),
+      currency,
+      dp,
+      totals: group.totals,
+      allocated_totals: group.allocated_totals || null,
+    };
+    return master;
+  });
+}
 
 function applySubtotalTaxTotals(sumSubtotal, sumSubtotalMicro, taxRate, taxMode, dp, roundingMode) {
   let sub = sumSubtotal;
@@ -791,25 +1156,75 @@ export function calcAudit(input = {}) {
   }
   const allocateTaxToLines = Boolean(rules.tax?.allocate_to_lines) && taxScope === 'on_subtotal';
   const groupSpecs = rules.group_by !== undefined && rules.group_by !== null ? normalizeGroupByColumns(rules.group_by) : null;
+  const rollupSpecs = rules.rollup_by !== undefined && rules.rollup_by !== null ? normalizeGroupByColumns(rules.rollup_by) : null;
+  const filterRowsMode = rules.filter_rows !== undefined && rules.filter_rows !== null ? String(rules.filter_rows) : 'all';
+  if (!FILTER_ROWS_MODES.has(filterRowsMode)) {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: `rules.filter_rows must be one of: ${Array.from(FILTER_ROWS_MODES).join(', ')}.`,
+    });
+  }
+  if (rollupSpecs && filterRowsMode !== 'all') {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: 'rules.rollup_by and rules.filter_rows cannot be combined in the same call.',
+    });
+  }
+  const selectSpecs = rules.select_fields !== undefined && rules.select_fields !== null
+    ? normalizeSelectFields(rules.select_fields)
+    : null;
+  if (rules.include_calc_columns !== undefined && typeof rules.include_calc_columns !== 'boolean') {
+    throw new SheetPressError('E_INVALID_INPUT', { error: 'rules.include_calc_columns must be a boolean.' });
+  }
+  const includeCalcColumns = rules.include_calc_columns !== false;
   const hasExpectedTotals = rules.expected_totals !== undefined && rules.expected_totals !== null;
   const parseOpts = {
     numberLocale: rules.number_locale || 'auto',
     strict: Boolean(rules.strict),
     roundingMode,
   };
+  const whereClauses = rules.where !== undefined && rules.where !== null
+    ? compileWhereClauses(rules.where, parseOpts)
+    : null;
+  const hasWhere = Boolean(whereClauses);
 
-  // Strip stale __calc_* metadata once from source rows so re-audits never read or emit old values.
-  const cleanRows = rows.map((r) => {
+  // Strip stale __calc_* and internal rollup __sp_line_items/__sp_rollup_meta once from source rows so re-audits never read old values.
+  const sourceCleanRows = rows.map((r) => {
     const clean = {};
     if (r && typeof r === 'object') {
       for (const [k, v] of Object.entries(r)) {
-        if (!k.startsWith('__calc_')) clean[k] = v;
+        if (!k.startsWith('__calc_') && k !== '__sp_line_items' && k !== '__sp_rollup_meta') {
+          clean[k] = v;
+        }
       }
     }
     return clean;
   });
-  const computedRows = cleanRows.map((r) => ({ ...r }));
-  const rowNormCaches = cleanRows.map(() => ({ map: null }));
+
+  let cleanRows = sourceCleanRows;
+  let rowNormCaches = sourceCleanRows.map(() => ({ map: null }));
+  let cohortSourceIndices = sourceCleanRows.map((_, idx) => idx);
+  if (whereClauses) {
+    const nextRows = [];
+    const nextCaches = [];
+    const nextIndices = [];
+    for (let sIdx = 0; sIdx < sourceCleanRows.length; sIdx++) {
+      if (matchesWhereClauses(sourceCleanRows[sIdx], whereClauses, rowNormCaches[sIdx], parseOpts)) {
+        nextRows.push(sourceCleanRows[sIdx]);
+        nextCaches.push(rowNormCaches[sIdx]);
+        nextIndices.push(sIdx);
+      }
+    }
+    cleanRows = nextRows;
+    rowNormCaches = nextCaches;
+    cohortSourceIndices = nextIndices;
+  }
+
+  const computedRows = cleanRows.map((r, idx) => {
+    const copy = { ...r };
+    if (hasWhere || filterRowsMode !== 'all') {
+      copy.__calc_source_row_index = cohortSourceIndices[idx];
+    }
+    return copy;
+  });
   const lineCalcs = new Array(cleanRows.length).fill(null);
   const activeLineIndices = [];
   const discrepancies = [];
@@ -1139,6 +1554,33 @@ export function calcAudit(input = {}) {
       })
     : null;
 
+  const hasLineAllocation = Boolean(lineFields && allocateTaxToLines && activeLineIndices.length > 0);
+  if (hasWhere) {
+    for (const d of discrepancies) d.source_row_index = cohortSourceIndices[d.row_index];
+    for (const a of anomalies) a.source_row_index = cohortSourceIndices[a.row_index];
+    for (const r of rankings) r.source_row_index = cohortSourceIndices[r.row_index];
+    for (const dup of duplicates) {
+      dup.first_source_row_index = cohortSourceIndices[dup.first_row_index];
+      dup.duplicate_source_row_index = cohortSourceIndices[dup.duplicate_row_index];
+    }
+  }
+
+  const rollupGroups = rollupSpecs
+    ? buildGroupSubLedgers({
+        groupSpecs: rollupSpecs,
+        cleanRows,
+        rowNormCaches,
+        lineCalcs,
+        lineFields,
+        taxRate,
+        taxScope,
+        taxMode,
+        dp,
+        roundingMode,
+        hasLineAllocation,
+      })
+    : null;
+
   const groups = groupSpecs
     ? buildGroupSubLedgers({
         groupSpecs,
@@ -1151,9 +1593,43 @@ export function calcAudit(input = {}) {
         taxMode,
         dp,
         roundingMode,
-        hasLineAllocation: Boolean(lineFields && allocateTaxToLines && activeLineIndices.length > 0),
+        hasLineAllocation,
       })
-    : null;
+    : rollupGroups;
+
+  let emittedRows = computedRows;
+  if (rollupSpecs && rollupGroups) {
+    emittedRows = buildRolledUpMasterRows({
+      rollupSpecs,
+      rollupGroups,
+      cleanRows,
+      computedRows,
+      rowNormCaches,
+      lineCalcs,
+      lineFields,
+      currency,
+      dp,
+      hasLineAllocation,
+    });
+  } else if (filterRowsMode !== 'all') {
+    const flagged = new Set();
+    if (filterRowsMode === 'discrepancies' || filterRowsMode === 'exceptions') {
+      for (const d of discrepancies) flagged.add(d.row_index);
+    }
+    if (filterRowsMode === 'anomalies' || filterRowsMode === 'exceptions') {
+      for (const a of anomalies) flagged.add(a.row_index);
+    }
+    if (filterRowsMode === 'duplicates' || filterRowsMode === 'exceptions') {
+      for (const dup of duplicates) {
+        flagged.add(dup.first_row_index);
+        flagged.add(dup.duplicate_row_index);
+      }
+    }
+    emittedRows = computedRows.filter((_, idx) => flagged.has(idx));
+  }
+  emittedRows = applyFieldProjection(emittedRows, selectSpecs, includeCalcColumns);
+
+  const hasRowTransform = Boolean(hasWhere || filterRowsMode !== 'all' || rollupSpecs);
 
   return {
     ok: true,
@@ -1161,7 +1637,7 @@ export function calcAudit(input = {}) {
     currency_dp: dp,
     rounding_mode: roundingMode,
     tax_scope: taxScope,
-    computed_rows: computedRows,
+    computed_rows: emittedRows,
     totals: {
       gross: formatMicroDecimal(sumGross, dp),
       discount: formatMicroDecimal(sumDiscount, dp),
@@ -1194,7 +1670,9 @@ export function calcAudit(input = {}) {
     duplicates,
     ...(warnings.length > 0 ? { warnings } : {}),
     summary: {
-      row_count: rows.length,
+      ...(hasWhere || filterRowsMode !== 'all' ? { source_row_count: rows.length } : {}),
+      row_count: cleanRows.length,
+      ...(hasRowTransform ? { emitted_row_count: emittedRows.length } : {}),
       discrepancy_count: discrepancies.length,
       anomaly_count: anomalies.length,
       duplicate_count: duplicates.length,

@@ -337,6 +337,8 @@ export function summarizeIngestCompact(ingestRes, datasetRef, plan = 'free') {
     compact: true,
     dataset_ref: datasetRef,
     ...(ingestRes?.input_sha256 ? { input_sha256: ingestRes.input_sha256 } : {}),
+    ...(ingestRes?.active_sheet ? { active_sheet: ingestRes.active_sheet } : {}),
+    ...(Array.isArray(ingestRes?.sheet_names) ? { sheet_names: ingestRes.sheet_names } : {}),
     format: ingestRes?.format,
     detected_pack: ingestRes?.detected_pack,
     confidence: ingestRes?.confidence,
@@ -356,6 +358,37 @@ export function summarizeIngestCompact(ingestRes, datasetRef, plan = 'free') {
 
 const COMPACT_MAX_GROUPS = 50;
 
+export function derivePostAuditHeaders(baseHeaders, computedRows, rules = null) {
+  const rewritesSchema = Boolean(
+    rules &&
+      typeof rules === 'object' &&
+      (rules.select_fields !== undefined || rules.include_calc_columns === false || rules.rollup_by !== undefined)
+  );
+  const merged = rewritesSchema
+    ? []
+    : (Array.isArray(baseHeaders) ? baseHeaders.filter((h) => !String(h).startsWith('__sp_')) : []);
+  const seen = new Set(merged);
+  if (Array.isArray(computedRows) && computedRows.length > 0) {
+    for (const r of computedRows) {
+      if (!r || typeof r !== 'object') continue;
+      for (const k of Object.keys(r)) {
+        if (!k.startsWith('__sp_') && !seen.has(k)) {
+          seen.add(k);
+          merged.push(k);
+        }
+      }
+    }
+  } else if (rewritesSchema && Array.isArray(rules?.select_fields)) {
+    for (const col of rules.select_fields) {
+      if (typeof col === 'string' && col.trim() && !seen.has(col)) {
+        seen.add(col);
+        merged.push(col);
+      }
+    }
+  }
+  return merged;
+}
+
 export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free', inputSha256 = null) {
   const rows = auditRes?.computed_rows || [];
   const omittedBytes = utf8ByteLength(rows);
@@ -367,6 +400,9 @@ export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free', input
     ...(inputSha256 ? { input_sha256: inputSha256 } : {}),
     currency: auditRes?.currency,
     row_count: auditRes?.summary?.row_count ?? rows.length,
+    ...(auditRes?.summary?.emitted_row_count !== undefined
+      ? { emitted_row_count: auditRes.summary.emitted_row_count }
+      : {}),
     totals: auditRes?.totals || null,
     rounding_residual: auditRes?.rounding_residual || null,
     rounding_residual_micro: auditRes?.rounding_residual_micro || null,
@@ -476,10 +512,12 @@ export function resolvePipelineRows({
     if (stored.input_sha256) inputSha256 = stored.input_sha256;
     rawRowsTokensAvoided = estimateRowTokens(rows);
   } else if (rawArgs.raw_data !== undefined && rawArgs.raw_data !== null) {
+    const inputSheetName = rawArgs.rules?.sheet_name ?? rawArgs.calc_rules?.sheet_name ?? undefined;
     const ing = ingestNormalize({
       format: rawArgs.raw_format || 'auto',
       data: rawArgs.raw_data,
       pack_id: rawArgs.pack_id,
+      ...(inputSheetName !== undefined ? { sheet_name: inputSheetName } : {}),
       max_rows: maxRows,
       max_bytes: maxBytes,
     });
@@ -506,19 +544,8 @@ export function resolvePipelineRows({
       max_rows: maxRows,
     });
     rows = audit.computed_rows;
-    if (!Array.isArray(rawArgs.headers) && Array.isArray(rows) && rows.length > 0) {
-      const mergedHeaders = Array.isArray(headers) ? [...headers] : [];
-      const seen = new Set(mergedHeaders);
-      for (const r of rows) {
-        if (!r || typeof r !== 'object') continue;
-        for (const k of Object.keys(r)) {
-          if (!seen.has(k)) {
-            seen.add(k);
-            mergedHeaders.push(k);
-          }
-        }
-      }
-      headers = mergedHeaders;
+    if (!Array.isArray(rawArgs.headers)) {
+      headers = derivePostAuditHeaders(headers, rows, rawArgs.calc_rules);
     }
     const auditGroups = Array.isArray(audit.groups) ? audit.groups : null;
     auditSummary = {
@@ -614,7 +641,7 @@ export function buildOpenApiSpec({ serverVersion = '1.0.2', toolDefs = [] } = {}
       title: 'SheetPress Office Kernel API',
       version: serverVersion,
       description:
-        'Deterministic MIT office kernel for AI agents (MCP and REST): row-free dataset_ref handles, 1-call raw_data + calc_rules pipelines, exact BigInt micro-unit VAT/accounting audit with input_sha256 provenance, rounding_residual_micro integer audit records (scale_dp 6), Hamilton penny-exact tax allocation, counterfactual rounding-regime reconciliation, and group_by sub-ledgers, plus 9 EN/KO document packs, 4 editorial themes, and pure-JS XLSX/HTML and print-ready HTML for PDF. Free supports 50 rows/call; Personal ($4.99/mo or $39/yr) unlocks 500 rows/call, footer removal, and 1,000 hosted Cloud PDFs/mo. Docs: https://usesheetpress.com/mcp.html',
+        'Deterministic MIT office kernel for AI agents (MCP and REST): row-free dataset_ref handles, 1-call raw_data + calc_rules pipelines, multi-sheet XLSX tab discovery (sheet_names / calc_rules.sheet_name), declarative BigInt/string where filters, population-preserving filter_rows exception isolation, select_fields column projection, rollup_by multi-line master-detail invoice grouping, exact BigInt micro-unit VAT/accounting audit with input_sha256 provenance, rounding_residual_micro integer audit records (scale_dp 6), Hamilton penny-exact tax allocation, counterfactual rounding-regime reconciliation, and group_by sub-ledgers, plus 9 EN/KO document packs, 4 editorial themes, and pure-JS XLSX/HTML and print-ready HTML for PDF. Free supports 50 rows/call; Personal ($4.99/mo or $39/yr) unlocks 500 rows/call, footer removal, and 1,000 hosted Cloud PDFs/mo. Docs: https://usesheetpress.com/mcp.html',
       contact: {
         name: 'SheetPress Support',
         url: 'https://usesheetpress.com/support.html',

@@ -41,6 +41,7 @@ import {
   summarizeIngestCompact,
   summarizeAuditCompact,
   summarizeRenderCompact,
+  derivePostAuditHeaders,
   resolvePipelineRows,
 } from '@sheetpress/office-kernel';
 import { loadStyleProfile, saveStyleProfile } from './profile-store.js';
@@ -283,19 +284,7 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
       rules: effectiveArgs.rules,
       max_rows: ent.row_limit,
     });
-    const mergedHeaders = Array.isArray(resolved.headers) ? [...resolved.headers] : [];
-    if (Array.isArray(res.computed_rows) && res.computed_rows.length > 0) {
-      const seen = new Set(mergedHeaders);
-      for (const r of res.computed_rows) {
-        if (!r || typeof r !== 'object') continue;
-        for (const k of Object.keys(r)) {
-          if (!seen.has(k)) {
-            seen.add(k);
-            mergedHeaders.push(k);
-          }
-        }
-      }
-    }
+    const mergedHeaders = derivePostAuditHeaders(resolved.headers, res.computed_rows, effectiveArgs.rules);
     const datasetRef = datasetStore.put(
       {
         rows: res.computed_rows,
@@ -395,9 +384,12 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
         error: `Row count ${targetRows.length} exceeds limit ${ent.row_limit}.`,
       });
     }
-    const payloadBytes = new TextEncoder().encode(
-      JSON.stringify(targetRows || effectiveArgs.row || effectiveArgs.brief || {})
-    ).byteLength;
+    const payloadBytes = utf8ByteLength({
+      rows: targetRows ?? null,
+      row: effectiveArgs.row ?? null,
+      brief: effectiveArgs.brief ?? null,
+      options: effectiveArgs.options ?? null,
+    });
     if (payloadBytes > ent.max_bytes) {
       throw new SheetPressError('E_PAYLOAD_TOO_LARGE', {
         error: `Render payload (${payloadBytes} bytes) exceeds ${ent.max_bytes} byte cap.`,
@@ -473,6 +465,43 @@ const LOCAL_TOOL_HANDLERS = Object.freeze({
 
     if (rendered.updated_profile && !effectiveArgs.style_profile) {
       saveStyleProfile(rendered.updated_profile, profilePath);
+    }
+
+    if (rendered.documents.length === 0) {
+      const emptyTe = estimateTokenEconomics({
+        rowCount: 0,
+        docCount: 0,
+        artifactBytes: 0,
+        deliveredInline: !writeToDisk,
+        plan: ent.plan,
+      });
+      if (format === 'pdf_base64') {
+        return okJsonResult({
+          ok: true,
+          ...(effectiveArgs.compact ? { compact: true, document_count: 0 } : {}),
+          ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
+          format: 'pdf_results',
+          results: [],
+          warnings: rendered.warnings,
+          branding_removed: rendered.branding_removed,
+          metered_count: 0,
+          ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
+          token_economics: emptyTe,
+        }, onFinalized);
+      }
+      if (writeToDisk) {
+        return okJsonResult({
+          ok: true,
+          ...(effectiveArgs.compact ? { compact: true, document_count: 0 } : {}),
+          ...(resolved.input_sha256 ? { input_sha256: resolved.input_sha256 } : {}),
+          format: 'html_files',
+          files: [],
+          warnings: rendered.warnings,
+          metered_count: 0,
+          ...(resolved.audit_summary ? { audit_summary: resolved.audit_summary } : {}),
+          token_economics: emptyTe,
+        }, onFinalized);
+      }
     }
 
     if (format === 'pdf_base64') {

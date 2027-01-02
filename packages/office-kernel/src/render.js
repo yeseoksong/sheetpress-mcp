@@ -14,7 +14,11 @@ const HEADLESS_CSP_CONTENT = "default-src 'none'; script-src 'none'; style-src '
 const STRICT_NUMERIC_DISPLAY_RE = /^[$\u20AC\u00A3\u20A9\u00A5+\-]?[\d,]+(?:\.\d+)?%?$/;
 
 function isInternalDisplayKey(key) {
-  return key.startsWith('__sp_') || key.startsWith('__calc_rounding_residual');
+  return (
+    key.startsWith('__sp_') ||
+    key.startsWith('__calc_rounding_residual') ||
+    key === '__calc_source_row_index'
+  );
 }
 
 export function escapeHtml(value) {
@@ -67,9 +71,13 @@ function findMappedEntry(rowMap, pack, fieldKey) {
       }
     }
   }
-  if (fieldKey === 'amount' && Object.prototype.hasOwnProperty.call(rowMap, '__calc_total')) {
-    const v = rowMap.__calc_total;
-    if (v !== '' && v !== null && v !== undefined) return { key: '__calc_total', value: String(v) };
+  if (fieldKey === 'amount') {
+    for (const calcAmtKey of ['__calc_allocated_total', '__calc_total']) {
+      if (Object.prototype.hasOwnProperty.call(rowMap, calcAmtKey)) {
+        const v = rowMap[calcAmtKey];
+        if (v !== '' && v !== null && v !== undefined) return { key: calcAmtKey, value: String(v) };
+      }
+    }
   }
   return null;
 }
@@ -155,6 +163,108 @@ function renderKeyValueRows(rowMap, pad, tokens, zebraTint, skipKeys = null) {
     idx++;
   }
   return html;
+}
+
+function renderRollupLineItemsBlock(rowMap, pad, tokens, primaryHex, zebraTint, scale, skipHeaderKeys) {
+  const items = Array.isArray(rowMap?.__sp_line_items) ? rowMap.__sp_line_items : [];
+  if (items.length === 0) return '';
+  const meta = rowMap?.__sp_rollup_meta || {};
+  const fz = (base) => `${(base * scale).toFixed(1)}px`;
+  const groupKeyNorms = new Set(
+    (Array.isArray(meta.group_keys) ? meta.group_keys : [])
+      .map((k) => String(k || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const omitLower = new Set(groupKeyNorms);
+  if (skipHeaderKeys) {
+    for (const k of skipHeaderKeys) {
+      if (k) omitLower.add(String(k).trim().toLowerCase());
+    }
+  }
+
+  const businessCols = [];
+  const seenCols = new Set();
+  let hasComputedLineAmt = false;
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    if (Object.prototype.hasOwnProperty.call(item, '__calc_total')) hasComputedLineAmt = true;
+    for (const k of Object.keys(item)) {
+      if (k.startsWith('__sp_') || k.startsWith('__calc_')) continue;
+      if (omitLower.has(k.trim().toLowerCase()) || seenCols.has(k)) continue;
+      seenCols.add(k);
+      businessCols.push(k);
+    }
+  }
+  if (businessCols.length === 0) {
+    for (const k of Object.keys(items[0] || {})) {
+      if (!k.startsWith('__sp_') && !k.startsWith('__calc_')) businessCols.push(k);
+    }
+  }
+
+  const hasExplicitAmountCol = businessCols.some((c) => /\b(total|amount)\b|합계|금액|총액/i.test(c));
+  const cols = hasComputedLineAmt && !hasExplicitAmountCol
+    ? [...businessCols.map((c) => ({ key: c, label: c })), { key: '__calc_total', label: 'Amount' }]
+    : businessCols.map((c) => ({ key: c, label: c }));
+
+  const colAlign = {};
+  for (const col of cols) {
+    const nonEmpty = items.map((r) => String(r?.[col.key] ?? '').trim()).filter((v) => v !== '');
+    colAlign[col.key] = (nonEmpty.length > 0 && nonEmpty.every((v) => STRICT_NUMERIC_DISPLAY_RE.test(v))) ? 'right' : 'left';
+  }
+
+  const headHtml = cols.map((col) => (
+    `<th style="padding:${pad.cellV} ${pad.cellH};border-top:1.5px solid ${tokens.ink};border-bottom:1px solid ${tokens.ink};font-size:${fz(10.5)};font-weight:700;color:${tokens.ink};text-align:${colAlign[col.key]};font-family:${tokens.fontMeta};">${escapeHtml(col.label)}</th>`
+  )).join('');
+
+  const rowsHtml = items.map((item, rIdx) => {
+    const bg = zebraTint === 'subtle' && rIdx % 2 === 1 ? tokens.subtleRow : tokens.paper;
+    const tds = cols.map((col) => {
+      const val = String(item?.[col.key] ?? '');
+      const align = STRICT_NUMERIC_DISPLAY_RE.test(val.trim()) ? 'right' : colAlign[col.key];
+      return `<td style="padding:${pad.cellV} ${pad.cellH};border-bottom:1px solid ${tokens.rule};font-size:${fz(11.5)};color:${tokens.ink};font-variant-numeric:tabular-nums;text-align:${align};font-family:${tokens.fontBody};">${escapeHtml(val)}</td>`;
+    }).join('');
+    return `<tr style="background:${bg};">${tds}</tr>`;
+  }).join('');
+
+  const truncNote = Number(meta.truncated_lines) > 0
+    ? `<tr><td colspan="${Math.max(1, cols.length)}" style="padding:6px ${pad.cellH};font-size:${fz(10)};color:${tokens.muted};font-family:${tokens.fontMeta};">+ ${Number(meta.truncated_lines)} additional lines audited in totals</td></tr>`
+    : '';
+
+  const effTotals = meta.allocated_totals
+    ? {
+        gross: meta.totals?.gross,
+        discount: meta.totals?.discount,
+        subtotal: meta.allocated_totals.subtotal,
+        tax: meta.allocated_totals.tax,
+        grand_total: meta.allocated_totals.grand_total,
+      }
+    : (meta.totals || null);
+
+  let summaryRows = '';
+  if (effTotals) {
+    const pairs = [];
+    if (effTotals.discount && !/^0(?:\.0+)?$/.test(String(effTotals.discount))) {
+      if (effTotals.gross) pairs.push(['Gross', effTotals.gross, false]);
+      pairs.push(['Discount', `-${effTotals.discount}`, false]);
+    }
+    if (effTotals.subtotal !== undefined) pairs.push(['Subtotal', effTotals.subtotal, false]);
+    if (effTotals.tax !== undefined) pairs.push(['Tax', effTotals.tax, false]);
+    if (effTotals.grand_total !== undefined) pairs.push(['Total', effTotals.grand_total, true]);
+    summaryRows = pairs.map(([label, val, bold]) => (
+      `<tr>` +
+      `<td style="padding:5px ${pad.cellH};text-align:right;font-size:${fz(bold ? 11.5 : 10.5)};font-weight:${bold ? '700' : '600'};color:${bold ? tokens.ink : tokens.muted};font-family:${tokens.fontMeta};${bold ? `border-top:1px solid ${primaryHex};` : ''}">${escapeHtml(label)}</td>` +
+      `<td style="padding:5px ${pad.cellH};text-align:right;width:28%;font-size:${fz(bold ? 12.5 : 11)};font-weight:${bold ? '700' : '500'};color:${tokens.ink};font-variant-numeric:tabular-nums;font-family:${tokens.fontBody};${bold ? `border-top:1px solid ${primaryHex};` : ''}">${escapeHtml(val)}</td>` +
+      `</tr>`
+    )).join('');
+  }
+
+  return (
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:${pad.gap};border-collapse:collapse;border-bottom:1.5px solid ${tokens.ink};">` +
+    `<thead><tr>${headHtml}</tr></thead><tbody>${rowsHtml}${truncNote}</tbody></table>` +
+    (summaryRows
+      ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:8px;border-collapse:collapse;"><tbody>${summaryRows}</tbody></table>`
+      : '')
+  );
 }
 
 function renderBriefSection(brief, pad, tokens, primaryHex, zebraTint, scale, isCjk = false) {
@@ -295,12 +405,23 @@ function buildSingleInnerCard({ pack, rowMap, brief, style, isFree, options, war
   }
 
   const skipKeys = notesEntry && !brief ? new Set([notesEntry.key]) : null;
-  const mainBody = brief
-    ? renderBriefSection(brief, pad, tokens, primaryHex, style.zebra_tint, scale, isBriefCjk)
-    : highlightBlock +
+  const hasRollupLines = !brief && Array.isArray(rowMap?.__sp_line_items) && rowMap.__sp_line_items.length > 0;
+  let mainBody;
+  if (brief) {
+    mainBody = renderBriefSection(brief, pad, tokens, primaryHex, style.zebra_tint, scale, isBriefCjk);
+  } else if (hasRollupLines) {
+    const headerMappedKeys = new Set();
+    for (const fk of ['recipient_name', 'recipient_email', 'doc_number', 'date', 'organization', 'notes']) {
+      const ent = findMappedEntry(rowMap, pack, fk);
+      if (ent?.key) headerMappedKeys.add(ent.key);
+    }
+    mainBody = highlightBlock + renderRollupLineItemsBlock(rowMap, pad, tokens, primaryHex, style.zebra_tint, scale, headerMappedKeys);
+  } else {
+    mainBody = highlightBlock +
       `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:${pad.gap};border-top:1.5px solid ${tokens.ink};border-bottom:1.5px solid ${tokens.ink};border-collapse:collapse;">` +
       renderKeyValueRows(rowMap, pad, tokens, style.zebra_tint, skipKeys) +
       '</table>';
+  }
 
   const noteBlock = notes && !brief
     ? `<div style="margin-top:${pad.gap};padding:10px 12px;border-top:1px solid ${tokens.rule};border-bottom:1px solid ${tokens.rule};background:${tokens.surface};font-size:${fz(11)};color:${tokens.muted};line-height:1.5;font-family:${tokens.fontBody};">${notes}</div>`
@@ -433,11 +554,14 @@ export function renderDocumentHtml(input = {}) {
   let meteredCount = 1;
 
   if (pack.id === 'executive_brief' && input.brief) {
-    const hasCjk = containsCjk(JSON.stringify(input.brief));
+    const effectiveBrief = !Array.isArray(input.brief.rows) && Array.isArray(input.rows) && input.rows.length > 0
+      ? { ...input.brief, rows: input.rows }
+      : input.brief;
+    const hasCjk = containsCjk(JSON.stringify(effectiveBrief));
     const { cardHtml, suggestedName } = buildSingleInnerCard({
       pack,
       rowMap: {},
-      brief: input.brief,
+      brief: effectiveBrief,
       style,
       isFree,
       options: opts,
@@ -451,6 +575,10 @@ export function renderDocumentHtml(input = {}) {
     });
     documents = [{ html, suggested_filename: suggestedName, template_id: pack.id, archetype: pack.layout_archetype, theme: style.theme, has_cjk: hasCjk }];
     meteredCount = 1;
+  } else if (Array.isArray(input.rows) && input.rows.length === 0 && !input.row) {
+    documents = [];
+    meteredCount = 0;
+    if (!warnings.includes('NO_MATCHING_ROWS')) warnings.push('NO_MATCHING_ROWS');
   } else {
     const rowList = Array.isArray(input.rows) && input.rows.length > 0
       ? input.rows

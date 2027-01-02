@@ -200,6 +200,9 @@ function parseSharedStrings(xml) {
 }
 
 function parseWorksheetTarget(workbookXml, relsXml, requestedSheetName) {
+  if (requestedSheetName !== undefined && requestedSheetName !== null && typeof requestedSheetName !== 'string') {
+    throw new SheetPressError('E_INVALID_INPUT', { error: 'sheet_name must be a string.' });
+  }
   assertSafeXml(workbookXml, 'xl/workbook.xml');
   const sheets = [];
   for (const m of workbookXml.matchAll(/<sheet\b([^>]*?)\/?>/g)) {
@@ -208,14 +211,47 @@ function parseWorksheetTarget(workbookXml, relsXml, requestedSheetName) {
     const rid = attrs.match(/\br:id="([^"]*)"/)?.[1] || '';
     if (rid) sheets.push({ name, rid });
   }
+  const sheetNames = sheets.length > 0
+    ? sheets.map((s, idx) => s.name || `Sheet${idx + 1}`)
+    : ['Sheet1'];
+  const boundedAvailable = sheetNames.slice(0, 32).map((n) => String(n).slice(0, 80));
+
   if (sheets.length === 0) {
-    return { sheetName: 'Sheet1', path: 'xl/worksheets/sheet1.xml' };
+    if (requestedSheetName && requestedSheetName.trim() && requestedSheetName.trim().toLowerCase() !== 'sheet1') {
+      throw new SheetPressError('E_INVALID_INPUT', {
+        error: `Worksheet not found: ${requestedSheetName}`,
+        details: { available_sheets: boundedAvailable },
+      });
+    }
+    return { sheetName: 'Sheet1', sheetNames: boundedAvailable, path: 'xl/worksheets/sheet1.xml' };
   }
-  const chosen = requestedSheetName
-    ? sheets.find((s) => s.name === requestedSheetName)
-    : sheets[0];
-  if (!chosen) {
-    throw new SheetPressError('E_INVALID_INPUT', { error: `Worksheet not found: ${requestedSheetName}` });
+
+  let chosen = sheets[0];
+  if (requestedSheetName && requestedSheetName.trim()) {
+    const exact = sheets.find((s) => s.name === requestedSheetName) ||
+      sheets.find((s) => s.name === requestedSheetName.trim());
+    if (exact) {
+      chosen = exact;
+    } else {
+      const reqLower = requestedSheetName.normalize('NFC').trim().toLowerCase();
+      const ciMatches = sheets.filter(
+        (s) => String(s.name || '').normalize('NFC').trim().toLowerCase() === reqLower
+      );
+      if (ciMatches.length === 1) {
+        chosen = ciMatches[0];
+      } else if (ciMatches.length > 1) {
+        throw new SheetPressError('E_INVALID_INPUT', {
+          error: `Ambiguous worksheet name "${requestedSheetName}"; specify exact case.`,
+          details: { available_sheets: boundedAvailable },
+        });
+      } else {
+        const preview = boundedAvailable.slice(0, 8).join(', ');
+        throw new SheetPressError('E_INVALID_INPUT', {
+          error: `Worksheet not found: ${requestedSheetName} (available: ${preview})`,
+          details: { available_sheets: boundedAvailable },
+        });
+      }
+    }
   }
 
   let target = '';
@@ -240,7 +276,7 @@ function parseWorksheetTarget(workbookXml, relsXml, requestedSheetName) {
     target = 'worksheets/sheet1.xml';
   }
   const normalized = target.startsWith('xl/') ? target : `xl/${target}`;
-  return { sheetName: chosen.name || 'Sheet1', path: normalized };
+  return { sheetName: chosen.name || 'Sheet1', sheetNames: boundedAvailable, path: normalized };
 }
 
 function extractInlineText(cellXml) {
@@ -252,16 +288,30 @@ function extractInlineText(cellXml) {
 }
 
 export function readXlsxFirstSheet(bytes, options = {}) {
+  if (options.sheetName !== undefined && options.sheetName !== null && typeof options.sheetName !== 'string') {
+    throw new SheetPressError('E_INVALID_INPUT', { error: 'sheet_name must be a string.' });
+  }
   const files = unzipBounded(bytes, options);
   const workbookBytes = files.get('xl/workbook.xml');
   const relsBytes = files.get('xl/_rels/workbook.xml.rels');
-  const { sheetName, path: sheetPath } = workbookBytes
-    ? parseWorksheetTarget(
-        strFromU8(workbookBytes),
-        relsBytes ? strFromU8(relsBytes) : '',
-        options.sheetName
-      )
-    : { sheetName: 'Sheet1', path: 'xl/worksheets/sheet1.xml' };
+  let sheetName = 'Sheet1';
+  let sheetNames = ['Sheet1'];
+  let sheetPath = 'xl/worksheets/sheet1.xml';
+  if (workbookBytes) {
+    const resolvedTarget = parseWorksheetTarget(
+      strFromU8(workbookBytes),
+      relsBytes ? strFromU8(relsBytes) : '',
+      options.sheetName
+    );
+    sheetName = resolvedTarget.sheetName;
+    sheetNames = resolvedTarget.sheetNames;
+    sheetPath = resolvedTarget.path;
+  } else if (options.sheetName && options.sheetName.trim() && options.sheetName.trim().toLowerCase() !== 'sheet1') {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: `Worksheet not found: ${options.sheetName}`,
+      details: { available_sheets: sheetNames },
+    });
+  }
 
   const sheetBytes = files.get(sheetPath);
   if (!sheetBytes) {
@@ -321,7 +371,7 @@ export function readXlsxFirstSheet(bytes, options = {}) {
   }
 
   if (matrix.length === 0) {
-    return { sheetName, headers: [], rows: [] };
+    return { sheetName, active_sheet: sheetName, sheet_names: sheetNames, headers: [], rows: [] };
   }
   if (matrix.length * maxCols > MAX_XLSX_CELLS * 4) {
     throw new SheetPressError('E_XLSX_BOUNDS', {
@@ -361,7 +411,7 @@ export function readXlsxFirstSheet(bytes, options = {}) {
     rows.push(obj);
   }
 
-  return { sheetName, headers, rows };
+  return { sheetName, active_sheet: sheetName, sheet_names: sheetNames, headers, rows };
 }
 
 function sanitizeSheetName(raw) {

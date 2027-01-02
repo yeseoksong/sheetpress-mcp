@@ -209,6 +209,8 @@ export function ingestNormalize(input = {}) {
 
   let parsed;
   let inputSha256;
+  let activeSheet = null;
+  let sheetNames = null;
   if (fmt === 'xlsx') {
     let bytes = input.data;
     if (typeof bytes === 'string') {
@@ -223,6 +225,8 @@ export function ingestNormalize(input = {}) {
     }
     inputSha256 = sha256Hex(bytes);
     parsed = readXlsxFirstSheet(bytes, { sheetName: input.sheet_name });
+    activeSheet = parsed.active_sheet || parsed.sheetName || null;
+    sheetNames = Array.isArray(parsed.sheet_names) ? parsed.sheet_names : null;
   } else {
     inputSha256 = input.data instanceof Uint8Array || typeof input.data === 'string'
       ? sha256Hex(input.data)
@@ -356,6 +360,8 @@ export function ingestNormalize(input = {}) {
     ok: true,
     format: fmt,
     input_sha256: inputSha256,
+    ...(activeSheet ? { active_sheet: activeSheet } : {}),
+    ...(sheetNames ? { sheet_names: sheetNames } : {}),
     detected_pack: chosenPackId,
     confidence: input.pack_id ? 1.0 : detected.confidence,
     mapping: detected.mapping,

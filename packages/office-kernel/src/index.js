@@ -86,6 +86,7 @@ export {
   summarizeIngestCompact,
   summarizeAuditCompact,
   summarizeRenderCompact,
+  derivePostAuditHeaders,
   resolvePipelineRows,
   buildOpenAiToolSpecs,
   buildOpenApiSpec,
@@ -236,7 +237,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         rules: {
           type: 'object',
-          description: 'Optional BigInt audit rules object (currency, line_fields or line_math auto-detection, tax rate_pct with exclusive/inclusive mode and allocate_to_lines Hamilton penny-exact distribution, expected_totals counterfactual rounding/VAT regime diagnosis, group_by sub-ledgers, discount_order, reconcile, ranking, outlier IQR checks).',
+          description: 'Optional BigInt audit rules object (currency, line_fields or line_math auto-detection, where declarative BigInt/string row filters, filter_rows population-preserving exception isolation, select_fields column projection, rollup_by master-detail invoice grouping, sheet_name multi-sheet XLSX tab selector, tax rate_pct with allocate_to_lines Hamilton distribution, expected_totals counterfactual regime diagnosis, group_by sub-ledgers, reconcile, ranking, outlier IQR checks).',
         },
       },
       additionalProperties: false,
@@ -289,7 +290,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         calc_rules: {
           type: 'object',
-          description: 'Optional BigInt accounting/VAT rules applied before rendering in 1 call.',
+          description: 'Optional BigInt accounting, VAT, where/filter_rows query, rollup_by multi-line invoice grouping, or sheet_name rules applied before rendering in 1 call.',
         },
         compact: {
           type: 'boolean',
@@ -382,7 +383,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         calc_rules: {
           type: 'object',
-          description: 'Optional BigInt accounting/VAT rules computed on rows prior to exporting targets.',
+          description: 'Optional BigInt accounting, VAT, where/filter_rows/select_fields projection, rollup_by grouping, or sheet_name input tab rules applied before exporting.',
         },
         compact: {
           type: 'boolean',
