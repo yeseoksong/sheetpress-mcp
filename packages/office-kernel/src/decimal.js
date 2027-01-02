@@ -271,3 +271,74 @@ export function percentileLinearR7(sortedValues, pNum, pDen, mode = 'half_away_f
   const high = sortedValues[idx + 1];
   return divRoundBigInt(low * (den - rem) + high * rem, den, mode);
 }
+
+/**
+ * Penny-conserving proportional BigInt allocator (signed Hamilton / largest-remainder method).
+ * Guarantees `sum(shares) === totalMicro` and every `share % 10^(6 - dp) === 0n` with zero float math,
+ * preserving signed shares across mixed positive + credit-note weights and falling back to uniform
+ * shares when signed weights cancel to zero.
+ */
+export function allocateProportionalMicro(totalMicro, weightsMicro, dp = 2) {
+  const safeDp = assertDp(dp);
+  if (typeof totalMicro !== 'bigint') {
+    throw new SheetPressError('E_INVALID_INPUT', { error: 'totalMicro must be a BigInt.' });
+  }
+  if (!Array.isArray(weightsMicro) || weightsMicro.length === 0) {
+    throw new SheetPressError('E_INVALID_INPUT', { error: 'weightsMicro must be a non-empty array of BigInts.' });
+  }
+  for (let i = 0; i < weightsMicro.length; i++) {
+    if (typeof weightsMicro[i] !== 'bigint') {
+      throw new SheetPressError('E_INVALID_INPUT', { error: 'weightsMicro elements must be BigInts.' });
+    }
+  }
+  const quantum = pow10(MICRO_DP - safeDp);
+  if (totalMicro % quantum !== 0n) {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: `totalMicro must align to currency quantum 10^${MICRO_DP - safeDp}.`,
+    });
+  }
+
+  const m = weightsMicro.length;
+  const totalQuanta = totalMicro / quantum;
+  if (totalQuanta === 0n) {
+    return new Array(m).fill(0n);
+  }
+
+  let weightSum = 0n;
+  for (let i = 0; i < m; i++) weightSum += weightsMicro[i];
+  const useUniform = weightSum === 0n;
+  const effSum = useUniform ? BigInt(m) : weightSum;
+  const signS = effSum < 0n ? -1n : 1n;
+  const denom = effSum * signS; // strictly > 0n
+
+  const baseQuanta = new Array(m);
+  const candidates = new Array(m);
+  let sumBase = 0n;
+  for (let i = 0; i < m; i++) {
+    const w = useUniform ? 1n : weightsMicro[i];
+    const num = totalQuanta * w * signS;
+    let q = num / denom;
+    let r = num % denom;
+    if (r < 0n) {
+      q -= 1n;
+      r += denom;
+    }
+    baseQuanta[i] = q;
+    sumBase += q;
+    candidates[i] = { idx: i, r, absW: w < 0n ? -w : w };
+  }
+
+  const remainderQuanta = Number(totalQuanta - sumBase);
+  if (remainderQuanta > 0) {
+    candidates.sort((a, b) => {
+      if (b.r !== a.r) return b.r > a.r ? 1 : -1;
+      if (b.absW !== a.absW) return b.absW > a.absW ? 1 : -1;
+      return a.idx - b.idx;
+    });
+    for (let k = 0; k < remainderQuanta; k++) {
+      baseQuanta[candidates[k].idx] += 1n;
+    }
+  }
+
+  return baseQuanta.map((q) => q * quantum);
+}

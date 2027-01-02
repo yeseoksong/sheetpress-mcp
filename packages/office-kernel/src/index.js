@@ -39,6 +39,7 @@ export {
   formatMicroDecimal,
   bigIntSqrt,
   percentileLinearR7,
+  allocateProportionalMicro,
 } from './decimal.js';
 export { sha256Hex } from './sha256.js';
 export { calcAudit } from './calc.js';
@@ -235,7 +236,7 @@ export const TOOL_DEFINITIONS = Object.freeze([
         },
         rules: {
           type: 'object',
-          description: 'Optional BigInt audit rules object (currency, line_fields or line_math auto-detection, tax rate_pct and exclusive/inclusive mode, discount_order, reconcile, ranking, outlier IQR checks).',
+          description: 'Optional BigInt audit rules object (currency, line_fields or line_math auto-detection, tax rate_pct with exclusive/inclusive mode and allocate_to_lines Hamilton penny-exact distribution, expected_totals counterfactual rounding/VAT regime diagnosis, group_by sub-ledgers, discount_order, reconcile, ranking, outlier IQR checks).',
         },
       },
       additionalProperties: false,

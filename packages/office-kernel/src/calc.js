@@ -11,6 +11,7 @@ import {
   formatMicroDecimal,
   bigIntSqrt,
   percentileLinearR7,
+  allocateProportionalMicro,
 } from './decimal.js';
 
 function resolveCurrencyDp(rules) {
@@ -367,6 +368,389 @@ function resolveLineFields(rows, rules, userRules, mapping) {
   return { lineFields: inferred, aliasMap, explicitFields, warning: null };
 }
 
+const EXPECTED_TOTAL_KEYS = Object.freeze(['gross', 'discount', 'subtotal', 'tax', 'grand_total']);
+const REGIME_ROUNDING_MODES = Object.freeze(['half_away_from_zero', 'half_even', 'floor', 'ceil']);
+const REGIME_DISCOUNT_ORDERS = Object.freeze(['pct_then_fixed', 'fixed_then_pct']);
+const MAX_GROUP_BY_COLUMNS = 4;
+
+function applySubtotalTaxTotals(sumSubtotal, sumSubtotalMicro, taxRate, taxMode, dp, roundingMode) {
+  let sub = sumSubtotal;
+  let tax = 0n;
+  let grand = sumSubtotal;
+  let subMicro = sumSubtotalMicro;
+  let taxMicro = 0n;
+  let grandMicro = sumSubtotalMicro;
+  if (taxRate <= 0n) {
+    return { sub, tax, grand, subMicro, taxMicro, grandMicro };
+  }
+  const unitFactor = 10n ** BigInt(6 - dp);
+  if (taxMode === 'inclusive') {
+    const denom = (100n * MICRO_SCALE) + taxRate;
+    const netTotal = divRoundBigInt(sub * 100n * MICRO_SCALE, denom * unitFactor, roundingMode) * unitFactor;
+    tax = sub - netTotal;
+    grand = sub;
+    sub = netTotal;
+
+    const netTotalMicro = divRoundBigInt(subMicro * 100n * MICRO_SCALE, denom, roundingMode);
+    taxMicro = subMicro - netTotalMicro;
+    grandMicro = subMicro;
+    subMicro = netTotalMicro;
+  } else {
+    tax = divRoundBigInt(sub * taxRate, 100n * MICRO_SCALE * unitFactor, roundingMode) * unitFactor;
+    grand = sub + tax;
+
+    taxMicro = divRoundBigInt(subMicro * taxRate, 100n * MICRO_SCALE, roundingMode);
+    grandMicro = subMicro + taxMicro;
+  }
+  return { sub, tax, grand, subMicro, taxMicro, grandMicro };
+}
+
+function computeCandidateRegimeTotals({
+  cleanRows,
+  rowNormCaches,
+  lineFields,
+  inferredAliasMap,
+  explicitFields,
+  baseRules,
+  dp,
+  taxRate,
+  roundingMode,
+  taxScope,
+  taxMode,
+  discountOrder,
+}) {
+  const candidateRules = {
+    ...baseRules,
+    rounding_mode: roundingMode,
+    discount_order: discountOrder,
+    tax: taxRate > 0n ? { rate_pct: baseRules.tax?.rate_pct ?? 0, mode: taxMode, scope: taxScope } : null,
+  };
+  const candidateParseOpts = {
+    numberLocale: baseRules.number_locale || 'auto',
+    strict: Boolean(baseRules.strict),
+    roundingMode,
+  };
+  let gross = 0n;
+  let discount = 0n;
+  let subtotal = 0n;
+  let tax = 0n;
+  let grand = 0n;
+  let subtotalMicro = 0n;
+  for (let i = 0; i < cleanRows.length; i++) {
+    const c = computeLine(
+      cleanRows[i],
+      lineFields,
+      candidateRules,
+      dp,
+      roundingMode,
+      candidateParseOpts,
+      inferredAliasMap,
+      rowNormCaches[i],
+      explicitFields
+    );
+    if (!c) continue;
+    gross += c.gross;
+    discount += c.discount;
+    subtotal += c.net;
+    tax += c.tax;
+    grand += c.total;
+    subtotalMicro += c.netMicro;
+  }
+  if (taxRate > 0n && taxScope === 'on_subtotal') {
+    const adj = applySubtotalTaxTotals(subtotal, subtotalMicro, taxRate, taxMode, dp, roundingMode);
+    subtotal = adj.sub;
+    tax = adj.tax;
+    grand = adj.grand;
+  }
+  return { gross, discount, subtotal, tax, grand_total: grand };
+}
+
+function evaluateExpectedTotals({
+  rawExpected,
+  actualTotalsMicro,
+  dp,
+  parseOpts,
+  lineFields,
+  cleanRows,
+  rowNormCaches,
+  inferredAliasMap,
+  explicitFields,
+  rules,
+  taxRate,
+  taxScope,
+  taxMode,
+}) {
+  if (!isPlainObject(rawExpected)) {
+    throw new SheetPressError('E_INVALID_INPUT', { error: 'rules.expected_totals must be a plain object.' });
+  }
+  const suppliedKeys = Object.keys(rawExpected);
+  if (suppliedKeys.length === 0) {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: 'rules.expected_totals must specify at least one of gross, discount, subtotal, tax, or grand_total.',
+    });
+  }
+  for (const k of suppliedKeys) {
+    if (!EXPECTED_TOTAL_KEYS.includes(k)) {
+      throw new SheetPressError('E_INVALID_INPUT', {
+        error: `Unknown expected_totals field "${k}". Allowed: ${EXPECTED_TOTAL_KEYS.join(', ')}.`,
+      });
+    }
+    const v = rawExpected[k];
+    if (v === null || v === undefined || String(v).trim() === '') {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `expected_totals.${k} must be a non-empty numeric value.` });
+    }
+  }
+
+  const unitFactor = 10n ** BigInt(6 - dp);
+  const expectedByKey = {};
+  const fields = {};
+  let allMatch = true;
+  for (const k of EXPECTED_TOTAL_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(rawExpected, k)) continue;
+    const targetMicro = parseMicroDecimal(rawExpected[k], parseOpts);
+    expectedByKey[k] = targetMicro;
+    const computedMicro = actualTotalsMicro[k];
+    const deltaMicro = computedMicro - targetMicro;
+    const fieldDp = targetMicro % unitFactor === 0n ? dp : MICRO_DP;
+    const fieldMatches = deltaMicro === 0n;
+    if (!fieldMatches) allMatch = false;
+    fields[k] = {
+      target: formatMicroDecimal(targetMicro, fieldDp),
+      computed: formatMicroDecimal(computedMicro, dp),
+      delta: formatMicroDecimal(deltaMicro, fieldDp),
+      delta_micro: deltaMicro.toString(),
+      matches: fieldMatches,
+    };
+  }
+
+  if (allMatch) {
+    return {
+      matches: true,
+      diagnosis: 'exact_match',
+      fields,
+      matched_regimes: [],
+    };
+  }
+
+  const matchedRegimes = [];
+  if (lineFields) {
+    const scopes = taxRate > 0n ? ['per_line', 'on_subtotal'] : [taxScope];
+    const modes = taxRate > 0n ? [taxMode, taxMode === 'exclusive' ? 'inclusive' : 'exclusive'] : [taxMode];
+    for (const rm of REGIME_ROUNDING_MODES) {
+      for (const ts of scopes) {
+        for (const tm of modes) {
+          for (const dOrder of REGIME_DISCOUNT_ORDERS) {
+            try {
+              const cand = computeCandidateRegimeTotals({
+                cleanRows,
+                rowNormCaches,
+                lineFields,
+                inferredAliasMap,
+                explicitFields,
+                baseRules: rules,
+                dp,
+                taxRate,
+                roundingMode: rm,
+                taxScope: ts,
+                taxMode: tm,
+                discountOrder: dOrder,
+              });
+              let ok = true;
+              for (const k of Object.keys(expectedByKey)) {
+                if (cand[k] !== expectedByKey[k]) {
+                  ok = false;
+                  break;
+                }
+              }
+              if (ok) {
+                matchedRegimes.push({
+                  rounding_mode: rm,
+                  tax_scope: ts,
+                  tax_mode: tm,
+                  discount_order: dOrder,
+                });
+              }
+            } catch (err) {
+              if (!(err instanceof SheetPressError)) throw err;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    matches: false,
+    diagnosis: matchedRegimes.length > 0 ? 'regime_difference' : 'arithmetic_or_data_error',
+    fields,
+    matched_regimes: matchedRegimes,
+  };
+}
+
+function normalizeGroupByColumns(rawGroupBy) {
+  let cols;
+  if (typeof rawGroupBy === 'string') {
+    cols = [rawGroupBy];
+  } else if (Array.isArray(rawGroupBy)) {
+    cols = rawGroupBy;
+  } else {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: 'rules.group_by must be a column name string or array of 1..4 column names.',
+    });
+  }
+  if (cols.length === 0 || cols.length > MAX_GROUP_BY_COLUMNS) {
+    throw new SheetPressError('E_INVALID_INPUT', {
+      error: `rules.group_by must specify 1..${MAX_GROUP_BY_COLUMNS} column names.`,
+    });
+  }
+  const seenNorm = new Set();
+  const normalized = [];
+  for (const col of cols) {
+    if (typeof col !== 'string' || !col.trim()) {
+      throw new SheetPressError('E_INVALID_INPUT', { error: 'rules.group_by column names must be non-empty strings.' });
+    }
+    const norm = normHeaderKey(col);
+    if (!norm || seenNorm.has(norm)) {
+      throw new SheetPressError('E_INVALID_INPUT', { error: `Duplicate or invalid group_by column: "${col}".` });
+    }
+    seenNorm.add(norm);
+    normalized.push({ label: col, norm });
+  }
+  return normalized;
+}
+
+function resolveGroupCellString(row, colSpec, rowNormCache) {
+  if (Object.prototype.hasOwnProperty.call(row, colSpec.label)) {
+    const direct = row[colSpec.label];
+    if (direct !== null && direct !== undefined && String(direct).trim() !== '') {
+      return String(direct).normalize('NFC').trim();
+    }
+  }
+  if (!rowNormCache.map) rowNormCache.map = buildRowNormIndex(row);
+  const hit = rowNormCache.map.get(colSpec.norm);
+  if (hit && hit.val !== null && hit.val !== undefined) {
+    return String(hit.val).normalize('NFC').trim();
+  }
+  return '';
+}
+
+function buildGroupSubLedgers({
+  groupSpecs,
+  cleanRows,
+  rowNormCaches,
+  lineCalcs,
+  lineFields,
+  taxRate,
+  taxScope,
+  taxMode,
+  dp,
+  roundingMode,
+  hasLineAllocation,
+}) {
+  const buckets = new Map();
+  for (let i = 0; i < cleanRows.length; i++) {
+    const tuple = groupSpecs.map((spec) => resolveGroupCellString(cleanRows[i], spec, rowNormCaches[i]));
+    const mapKey = JSON.stringify(tuple);
+    let bucket = buckets.get(mapKey);
+    if (!bucket) {
+      const keyObj = {};
+      for (let c = 0; c < groupSpecs.length; c++) {
+        keyObj[groupSpecs[c].label] = tuple[c];
+      }
+      bucket = {
+        tuple,
+        key: keyObj,
+        row_count: 0,
+        gross: 0n,
+        discount: 0n,
+        subtotal: 0n,
+        tax: 0n,
+        grand: 0n,
+        grossMicro: 0n,
+        discountMicro: 0n,
+        subtotalMicro: 0n,
+        taxMicro: 0n,
+        grandMicro: 0n,
+        allocSubtotal: 0n,
+        allocTax: 0n,
+        allocGrand: 0n,
+      };
+      buckets.set(mapKey, bucket);
+    }
+    bucket.row_count += 1;
+    const calc = lineCalcs[i];
+    if (!calc) continue;
+    bucket.gross += calc.gross;
+    bucket.discount += calc.discount;
+    bucket.subtotal += calc.net;
+    bucket.tax += calc.tax;
+    bucket.grand += calc.total;
+    bucket.grossMicro += calc.grossMicro;
+    bucket.discountMicro += calc.discountMicro;
+    bucket.subtotalMicro += calc.netMicro;
+    bucket.taxMicro += calc.taxMicro;
+    bucket.grandMicro += calc.totalMicro;
+    if (hasLineAllocation) {
+      bucket.allocSubtotal += calc.allocNet ?? 0n;
+      bucket.allocTax += calc.allocTax ?? 0n;
+      bucket.allocGrand += calc.allocTotal ?? 0n;
+    }
+  }
+
+  const ordered = Array.from(buckets.values()).sort((a, b) => {
+    for (let c = 0; c < a.tuple.length; c++) {
+      if (a.tuple[c] !== b.tuple[c]) return a.tuple[c] < b.tuple[c] ? -1 : 1;
+    }
+    return 0;
+  });
+
+  return ordered.map((b) => {
+    let sub = b.subtotal;
+    let tax = b.tax;
+    let grand = b.grand;
+    let subMicro = b.subtotalMicro;
+    let taxMicro = b.taxMicro;
+    let grandMicro = b.grandMicro;
+    if (lineFields && taxRate > 0n && taxScope === 'on_subtotal') {
+      const adj = applySubtotalTaxTotals(sub, subMicro, taxRate, taxMode, dp, roundingMode);
+      sub = adj.sub;
+      tax = adj.tax;
+      grand = adj.grand;
+      subMicro = adj.subMicro;
+      taxMicro = adj.taxMicro;
+      grandMicro = adj.grandMicro;
+    }
+    return {
+      key: b.key,
+      row_count: b.row_count,
+      totals: {
+        gross: formatMicroDecimal(b.gross, dp),
+        discount: formatMicroDecimal(b.discount, dp),
+        subtotal: formatMicroDecimal(sub, dp),
+        tax: formatMicroDecimal(tax, dp),
+        grand_total: formatMicroDecimal(grand, dp),
+      },
+      ...(hasLineAllocation
+        ? {
+            allocated_totals: {
+              subtotal: formatMicroDecimal(b.allocSubtotal, dp),
+              tax: formatMicroDecimal(b.allocTax, dp),
+              grand_total: formatMicroDecimal(b.allocGrand, dp),
+            },
+          }
+        : {}),
+      rounding_residual_micro: {
+        scale_dp: MICRO_DP,
+        gross: (b.gross - b.grossMicro).toString(),
+        discount: (b.discount - b.discountMicro).toString(),
+        subtotal: (sub - subMicro).toString(),
+        tax: (tax - taxMicro).toString(),
+        grand_total: (grand - grandMicro).toString(),
+      },
+    };
+  });
+}
+
 /**
  * Pure BigInt fixed-point deterministic calculation & audit engine.
  * Never mutates input rows; writes computed outputs under `__calc_*` as canonical decimal strings.
@@ -402,6 +786,12 @@ export function calcAudit(input = {}) {
   const taxScope = rules.tax?.scope || 'per_line';
   const taxMode = rules.tax?.mode || 'exclusive';
   const taxRate = rules.tax?.rate_pct !== undefined ? parseMicroDecimal(rules.tax.rate_pct, { numberLocale: rules.number_locale || 'auto' }) : 0n;
+  if (rules.tax?.allocate_to_lines !== undefined && typeof rules.tax.allocate_to_lines !== 'boolean') {
+    throw new SheetPressError('E_INVALID_INPUT', { error: 'rules.tax.allocate_to_lines must be a boolean.' });
+  }
+  const allocateTaxToLines = Boolean(rules.tax?.allocate_to_lines) && taxScope === 'on_subtotal';
+  const groupSpecs = rules.group_by !== undefined && rules.group_by !== null ? normalizeGroupByColumns(rules.group_by) : null;
+  const hasExpectedTotals = rules.expected_totals !== undefined && rules.expected_totals !== null;
   const parseOpts = {
     numberLocale: rules.number_locale || 'auto',
     strict: Boolean(rules.strict),
@@ -419,6 +809,9 @@ export function calcAudit(input = {}) {
     return clean;
   });
   const computedRows = cleanRows.map((r) => ({ ...r }));
+  const rowNormCaches = cleanRows.map(() => ({ map: null }));
+  const lineCalcs = new Array(cleanRows.length).fill(null);
+  const activeLineIndices = [];
   const discrepancies = [];
   const warnings = [];
   const { lineFields, aliasMap: inferredAliasMap, explicitFields, warning: lineWarning } = resolveLineFields(
@@ -442,9 +835,11 @@ export function calcAudit(input = {}) {
 
   if (lineFields) {
     for (let i = 0; i < cleanRows.length; i++) {
-      const rowNormCache = inferredAliasMap ? { map: null } : null;
+      const rowNormCache = inferredAliasMap ? rowNormCaches[i] : null;
       const calc = computeLine(cleanRows[i], lineFields, rules, dp, roundingMode, parseOpts, inferredAliasMap, rowNormCache, explicitFields);
       if (!calc) continue;
+      lineCalcs[i] = calc;
+      activeLineIndices.push(i);
       sumGross += calc.gross;
       sumDiscount += calc.discount;
       sumSubtotal += calc.net;
@@ -514,24 +909,46 @@ export function calcAudit(input = {}) {
     }
 
     if (taxRate > 0n && taxScope === 'on_subtotal') {
-      const unitFactor = 10n ** BigInt(6 - dp);
+      const adj = applySubtotalTaxTotals(sumSubtotal, sumSubtotalMicro, taxRate, taxMode, dp, roundingMode);
+      sumSubtotal = adj.sub;
+      sumTax = adj.tax;
+      sumGrand = adj.grand;
+      sumSubtotalMicro = adj.subMicro;
+      sumTaxMicro = adj.taxMicro;
+      sumGrandMicro = adj.grandMicro;
+    }
+
+    if (allocateTaxToLines && activeLineIndices.length > 0) {
+      const weights = activeLineIndices.map((idx) => lineCalcs[idx].afterDiscount);
       if (taxMode === 'inclusive') {
-        const denom = (100n * MICRO_SCALE) + taxRate;
-        const netTotal = divRoundBigInt(sumSubtotal * 100n * MICRO_SCALE, denom * unitFactor, roundingMode) * unitFactor;
-        sumTax = sumSubtotal - netTotal;
-        sumGrand = sumSubtotal;
-        sumSubtotal = netTotal;
-
-        const netTotalMicro = divRoundBigInt(sumSubtotalMicro * 100n * MICRO_SCALE, denom, roundingMode);
-        sumTaxMicro = sumSubtotalMicro - netTotalMicro;
-        sumGrandMicro = sumSubtotalMicro;
-        sumSubtotalMicro = netTotalMicro;
+        const allocNets = allocateProportionalMicro(sumSubtotal, weights, dp);
+        for (let k = 0; k < activeLineIndices.length; k++) {
+          const idx = activeLineIndices[k];
+          const c = lineCalcs[idx];
+          const aNet = allocNets[k];
+          const aTax = c.afterDiscount - aNet;
+          const aTot = c.afterDiscount;
+          c.allocNet = aNet;
+          c.allocTax = aTax;
+          c.allocTotal = aTot;
+          computedRows[idx].__calc_allocated_subtotal = formatMicroDecimal(aNet, dp);
+          computedRows[idx].__calc_allocated_tax = formatMicroDecimal(aTax, dp);
+          computedRows[idx].__calc_allocated_total = formatMicroDecimal(aTot, dp);
+        }
       } else {
-        sumTax = divRoundBigInt(sumSubtotal * taxRate, 100n * MICRO_SCALE * unitFactor, roundingMode) * unitFactor;
-        sumGrand = sumSubtotal + sumTax;
-
-        sumTaxMicro = divRoundBigInt(sumSubtotalMicro * taxRate, 100n * MICRO_SCALE, roundingMode);
-        sumGrandMicro = sumSubtotalMicro + sumTaxMicro;
+        const allocTaxes = allocateProportionalMicro(sumTax, weights, dp);
+        for (let k = 0; k < activeLineIndices.length; k++) {
+          const idx = activeLineIndices[k];
+          const c = lineCalcs[idx];
+          const aNet = c.net;
+          const aTax = allocTaxes[k];
+          const aTot = aNet + aTax;
+          c.allocNet = aNet;
+          c.allocTax = aTax;
+          c.allocTotal = aTot;
+          computedRows[idx].__calc_allocated_tax = formatMicroDecimal(aTax, dp);
+          computedRows[idx].__calc_allocated_total = formatMicroDecimal(aTot, dp);
+        }
       }
     }
   }
@@ -698,6 +1115,46 @@ export function calcAudit(input = {}) {
   const residualTaxMicro = sumTax - sumTaxMicro;
   const residualGrandMicro = sumGrand - sumGrandMicro;
 
+  const reconcileTotals = hasExpectedTotals
+    ? evaluateExpectedTotals({
+        rawExpected: rules.expected_totals,
+        actualTotalsMicro: {
+          gross: sumGross,
+          discount: sumDiscount,
+          subtotal: sumSubtotal,
+          tax: sumTax,
+          grand_total: sumGrand,
+        },
+        dp,
+        parseOpts,
+        lineFields,
+        cleanRows,
+        rowNormCaches,
+        inferredAliasMap,
+        explicitFields,
+        rules,
+        taxRate,
+        taxScope,
+        taxMode,
+      })
+    : null;
+
+  const groups = groupSpecs
+    ? buildGroupSubLedgers({
+        groupSpecs,
+        cleanRows,
+        rowNormCaches,
+        lineCalcs,
+        lineFields,
+        taxRate,
+        taxScope,
+        taxMode,
+        dp,
+        roundingMode,
+        hasLineAllocation: Boolean(lineFields && allocateTaxToLines && activeLineIndices.length > 0),
+      })
+    : null;
+
   return {
     ok: true,
     currency,
@@ -728,6 +1185,8 @@ export function calcAudit(input = {}) {
       tax: residualTaxMicro.toString(),
       grand_total: residualGrandMicro.toString(),
     },
+    ...(reconcileTotals ? { reconcile_totals: reconcileTotals } : {}),
+    ...(groups ? { groups } : {}),
     aggregations,
     rankings,
     discrepancies,
@@ -739,6 +1198,7 @@ export function calcAudit(input = {}) {
       discrepancy_count: discrepancies.length,
       anomaly_count: anomalies.length,
       duplicate_count: duplicates.length,
+      ...(groups ? { group_count: groups.length } : {}),
     },
   };
 }

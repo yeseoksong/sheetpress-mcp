@@ -354,9 +354,12 @@ export function summarizeIngestCompact(ingestRes, datasetRef, plan = 'free') {
   };
 }
 
+const COMPACT_MAX_GROUPS = 50;
+
 export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free', inputSha256 = null) {
   const rows = auditRes?.computed_rows || [];
   const omittedBytes = utf8ByteLength(rows);
+  const groups = Array.isArray(auditRes?.groups) ? auditRes.groups : null;
   return {
     ok: true,
     compact: true,
@@ -367,6 +370,14 @@ export function summarizeAuditCompact(auditRes, datasetRef, plan = 'free', input
     totals: auditRes?.totals || null,
     rounding_residual: auditRes?.rounding_residual || null,
     rounding_residual_micro: auditRes?.rounding_residual_micro || null,
+    ...(auditRes?.reconcile_totals ? { reconcile_totals: auditRes.reconcile_totals } : {}),
+    ...(groups
+      ? {
+          groups: groups.slice(0, COMPACT_MAX_GROUPS).map((item) => truncateCompactValue(item, 0)),
+          groups_total_count: groups.length,
+          ...(groups.length > COMPACT_MAX_GROUPS ? { groups_truncated: true } : {}),
+        }
+      : {}),
     aggregations: auditRes?.aggregations || null,
     rankings: (auditRes?.rankings || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
     discrepancies: (auditRes?.discrepancies || []).slice(0, 20).map((item) => truncateCompactValue(item, 0)),
@@ -509,11 +520,20 @@ export function resolvePipelineRows({
       }
       headers = mergedHeaders;
     }
+    const auditGroups = Array.isArray(audit.groups) ? audit.groups : null;
     auditSummary = {
       currency: audit.currency,
       totals: audit.totals || null,
       rounding_residual: audit.rounding_residual || null,
       rounding_residual_micro: audit.rounding_residual_micro || null,
+      ...(audit.reconcile_totals ? { reconcile_totals: audit.reconcile_totals } : {}),
+      ...(auditGroups
+        ? {
+            groups: auditGroups.slice(0, COMPACT_MAX_GROUPS).map((item) => truncateCompactValue(item, 0)),
+            groups_total_count: auditGroups.length,
+            ...(auditGroups.length > COMPACT_MAX_GROUPS ? { groups_truncated: true } : {}),
+          }
+        : {}),
       aggregations: audit.aggregations || null,
       summary: audit.summary || null,
     };
@@ -594,7 +614,7 @@ export function buildOpenApiSpec({ serverVersion = '1.0.2', toolDefs = [] } = {}
       title: 'SheetPress Office Kernel API',
       version: serverVersion,
       description:
-        'Deterministic MIT office kernel for AI agents (MCP and REST): zero-context dataset_ref handles, 1-call raw_data + calc_rules pipelines, exact BigInt micro-unit VAT/accounting audit with input_sha256 provenance and rounding_residual_micro integer audit records (scale_dp 6), 9 EN/KO document packs, 4 editorial themes, and pure-JS XLSX/HTML/PDF. Free supports 50 rows/call; Personal ($4.99/mo or $39/yr) unlocks 500 rows/call, footer removal, and 1,000 hosted Cloud PDFs/mo. Docs: https://usesheetpress.com/mcp.html',
+        'Deterministic MIT office kernel for AI agents (MCP and REST): row-free dataset_ref handles, 1-call raw_data + calc_rules pipelines, exact BigInt micro-unit VAT/accounting audit with input_sha256 provenance, rounding_residual_micro integer audit records (scale_dp 6), Hamilton penny-exact tax allocation, counterfactual rounding-regime reconciliation, and group_by sub-ledgers, plus 9 EN/KO document packs, 4 editorial themes, and pure-JS XLSX/HTML and print-ready HTML for PDF. Free supports 50 rows/call; Personal ($4.99/mo or $39/yr) unlocks 500 rows/call, footer removal, and 1,000 hosted Cloud PDFs/mo. Docs: https://usesheetpress.com/mcp.html',
       contact: {
         name: 'SheetPress Support',
         url: 'https://usesheetpress.com/support.html',
