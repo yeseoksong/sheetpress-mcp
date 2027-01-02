@@ -12,7 +12,7 @@
     "src",
     "README.md"
   ],
-  "description": "99% token-saving local MCP server (stdio) and CLI: zero-context dataset_ref handles, out-dir input_path, 1-call raw_data pipeline, BigInt calc_audit, 4 anti-AI-slop themes, local Chrome PDF, OpenAI/Grok/Qwen/Kimi tool export, and self-serve sheetpress upgrade.",
+  "description": "Local MCP server (stdio) and CLI for @sheetpress/office-kernel: row-free dataset_ref handles (no source-row replay), pinned out-dir input_path, 1-call raw_data pipeline, exact BigInt calc_audit, 4 editorial themes, local Chromium PDF, and OpenAI/REST tool specs.",
   "type": "module",
   "bin": {
     "sheetpress-mcp": "./bin/sheetpress-mcp.js",

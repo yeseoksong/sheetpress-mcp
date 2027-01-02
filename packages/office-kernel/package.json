@@ -11,7 +11,7 @@
     "packs",
     "README.md"
   ],
-  "description": "99% token-saving deterministic office kernel for AI agents (Claude, Grok, Qwen, Kimi, Gemini, GPT): zero-context dataset_ref handles, 1-call raw_data pipeline, exact BigInt VAT/accounting audit, 9 EN/KO packs, 4 editorial themes, and pure-JS XLSX/HTML/PDF.",
+  "description": "Deterministic pure-ESM office kernel for AI agents: row-free dataset_ref handles (no source-row replay), 1-call raw_data pipeline, exact BigInt VAT/accounting audit with input_sha256 and rounding_residual_micro, 9 EN/KO packs, 4 editorial themes, and pure-JS XLSX/HTML and print-ready HTML for PDF.",
   "type": "module",
   "exports": {
     ".": "./src/index.js"
